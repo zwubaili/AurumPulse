@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AurumPulse · 本地黄金投资信息终端</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 顶部导航栏 -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">Au</div>
+        <div>
+          <h1 class="brand-title">AurumPulse</h1>
+          <p class="brand-sub">本地黄金投资信息终端 · 粉涨绿跌</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="status-pill" id="liveStatusPill">
+          <span class="dot" id="liveDot"></span>
+          <span id="liveStatusText">正在连接行情...</span>
+        </div>
+
+        <div class="theme-switcher" role="group" aria-label="主题切换">
+          <button class="theme-btn" data-theme-mode="system" title="跟随系统">自动</button>
+          <button class="theme-btn" data-theme-mode="light" title="浅色模式">浅色</button>
+          <button class="theme-btn" data-theme-mode="dark" title="深色模式">深色</button>
+        </div>
+
+        <button class="btn btn-ghost" id="toggleFloatBtn" title="显示或隐藏轻量化悬浮条">悬浮条</button>
+        <button class="btn btn-ghost" id="notifyPermBtn" title="开启浏览器桌面提醒">开启通知</button>
+        <button class="btn btn-primary" id="refreshAllBtn">立即刷新</button>
+      </div>
+    </header>
+
+    <!-- 预警触发横幅 -->
+    <div id="alertBanner" class="alert-banner hidden" role="alert"></div>
+
+    <!-- 第一行：双核心行情 + 汇率溢价 -->
+    <section class="ticker-grid" aria-label="核心黄金行情">
+      <article class="card ticker-card">
+        <div class="card-head">
+          <span class="ticker-label">国内基准金价 · AU9999</span>
+          <span class="badge">人民币 / 克</span>
+        </div>
+        <div class="ticker-price num" id="auPrice">--</div>
+        <div class="ticker-meta">
+          <span class="delta num" id="auDelta">--</span>
+          <span class="range num" id="auRange">高 -- / 低 --</span>
+        </div>
+      </article>
+
+      <article class="card ticker-card">
+        <div class="card-head">
+          <span class="ticker-label">国际现货黄金 · XAU/USD</span>
+          <span class="badge">美元 / 盎司</span>
+        </div>
+        <div class="ticker-price num" id="xauPrice">--</div>
+        <div class="ticker-meta">
+          <span class="delta num" id="xauDelta">--</span>
+          <span class="range num" id="xauRange">高 -- / 低 --</span>
+        </div>
+      </article>
+
+      <article class="card ticker-card">
+        <div class="card-head">
+          <span class="ticker-label">汇率与内外盘溢价</span>
+          <span class="badge">USD/CNY</span>
+        </div>
+        <div class="ticker-price num" id="fxPrice">--</div>
+        <div class="ticker-meta">
+          <span class="muted">国际折算 <strong class="num" id="intlCny">--</strong> 元/克</span>
+          <span class="delta num" id="premiumVal">溢价 --</span>
+        </div>
+      </article>
+    </section>
+
+    <!-- 主体两列布局 -->
+    <main class="main-grid">
+      <!-- 左列：走势图 + 持仓账本 + 换算工具 -->
+      <div class="col-main">
+        <!-- 走势图 -->
+        <section class="card">
+          <div class="section-head">
+            <div>
+              <h2>实时走势图</h2>
+              <p class="section-sub" id="chartSourceText">数据源加载中...</p>
+            </div>
+            <div class="segmented" role="tablist">
+              <button class="seg-btn active" data-chart-symbol="AU9999">国内 AU9999 (元/克)</button>
+              <button class="seg-btn" data-chart-symbol="XAUUSD">国际 XAU/USD (美元/盎司)</button>
+            </div>
+          </div>
+          <div class="chart-wrap">
+            <canvas id="priceChart" height="240"></canvas>
+          </div>
+        </section>
+
+        <!-- 简洁单账本：持仓记账与盈亏统计 -->
+        <section class="card">
+          <div class="section-head">
+            <div>
+              <h2>持仓记账与盈亏统计</h2>
+              <p class="section-sub">简洁单账本 · 自动按当前国内基准金价核算实时浮盈</p>
+            </div>
+            <button class="btn btn-ghost btn-sm" id="exportCsvBtn">导出 CSV</button>
+          </div>
+
+          <div class="stats-grid">
+            <div class="stat-box">
+              <span class="stat-label">当前持仓克重</span>
+              <strong class="stat-val num" id="pfGrams">0.0000 g</strong>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">持仓成本均价</span>
+              <strong class="stat-val num" id="pfAvgCost">¥0.00 /g</strong>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">当前持仓市值</span>
+              <strong class="stat-val num" id="pfMarketVal">¥0.00</strong>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">实时浮动盈亏</span>
+              <strong class="stat-val num" id="pfUnrealized">¥0.00 (0.00%)</strong>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">累计已实现盈亏</span>
+              <strong class="stat-val num" id="pfRealized">¥0.00</strong>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">累计手续费</span>
+              <strong class="stat-val num" id="pfFees">¥0.00</strong>
+            </div>
+          </div>
+
+          <!-- 记一笔表单 -->
+          <form id="txForm" class="inline-form">
+            <select name="type" aria-label="交易方向">
+              <option value="buy">买入</option>
+              <option value="sell">卖出</option>
+            </select>
+            <input type="text" name="asset" placeholder="备注品种（如 积存金/ETF）" value="积存金" />
+            <input type="number" name="grams" step="0.0001" min="0.0001" placeholder="克重 (g)" required />
+            <input type="number" name="price_cny" step="0.01" min="0.01" placeholder="单价 (元/克)" required />
+            <input type="number" name="fee_cny" step="0.01" min="0" placeholder="手续费 (元)" value="0" />
+            <input type="date" name="trade_date" aria-label="交易日期" required />
+            <input type="text" name="note" placeholder="备注（可选）" />
+            <button type="submit" class="btn btn-primary">记一笔</button>
+          </form>
+
+          <!-- 交易明细表 -->
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>日期</th>
+                  <th>方向</th>
+                  <th>品种</th>
+                  <th class="num-col">克重(g)</th>
+                  <th class="num-col">单价(元/g)</th>
+                  <th class="num-col">手续费</th>
+                  <th>备注</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="txTableBody">
+                <tr><td colspan="8" class="empty-cell">暂无持仓记录，在上方记一笔吧</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- 实用换算与补仓摊薄工具 -->
+        <section class="card">
+          <div class="section-head">
+            <div>
+              <h2>黄金换算 & 补仓试算</h2>
+              <p class="section-sub">自动联动当前汇率与持仓成本</p>
+            </div>
+          </div>
+          <div class="tools-grid">
+            <div class="tool-panel">
+              <h3>国际 ↔ 国内单价换算</h3>
+              <div class="tool-row">
+                <label>美元 / 盎司</label>
+                <input type="number" id="calcUsdOz" step="0.1" placeholder="如 2650" />
+              </div>
+              <div class="tool-row">
+                <label>人民币 / 克</label>
+                <input type="number" id="calcCnyG" step="0.01" placeholder="自动换算" />
+              </div>
+            </div>
+            <div class="tool-panel">
+              <h3>补仓后摊薄均价试算</h3>
+              <div class="tool-row">
+                <label>计划补仓克重 (g)</label>
+                <input type="number" id="simAddGrams" step="0.1" placeholder="如 10" />
+              </div>
+              <div class="tool-row">
+                <label>补仓单价 (元/克)</label>
+                <input type="number" id="simAddPrice" step="0.01" placeholder="默认当前金价" />
+              </div>
+              <p class="sim-result" id="simResult">输入克重与单价，即时查看补仓后新均价</p>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- 右列：价格预警 + 财经资讯 & 实时国际大事 -->
+      <aside class="col-side">
+        <!-- 价格预警 -->
+        <section class="card">
+          <div class="section-head">
+            <div>
+              <h2>智能价格预警</h2>
+              <p class="section-sub">命中目标价自动弹窗并播放提示音</p>
+            </div>
+          </div>
+
+          <form id="alertForm" class="stack-form">
+            <div class="form-row-2">
+              <select name="symbol" aria-label="预警品种">
+                <option value="AU9999">国内 AU9999 (元/克)</option>
+                <option value="XAUUSD">国际 XAU/USD (美元/盎司)</option>
+              </select>
+              <select name="condition" aria-label="触发条件">
+                <option value="above">上涨突破 ≥</option>
+                <option value="below">下跌跌破 ≤</option>
+              </select>
+            </div>
+            <div class="form-row-2">
+              <input type="number" name="target_price" step="0.01" min="0.01" placeholder="目标价格" required />
+              <input type="text" name="note" placeholder="提醒备注（如 分批止盈）" />
+            </div>
+            <button type="submit" class="btn btn-primary full-btn">添加价格预警</button>
+          </form>
+
+          <ul id="alertList" class="alert-list">
+            <li class="empty-cell">暂无预警规则</li>
+          </ul>
+        </section>
+
+        <!-- 财经资讯 & 实时国际大事 -->
+        <section class="card news-card">
+          <div class="section-head">
+            <div>
+              <h2>财经快讯 & 实时国际大事</h2>
+              <p class="section-sub" id="newsUpdatedText">自动识别避险与宏观信号</p>
+            </div>
+          </div>
+
+          <div class="news-controls">
+            <div class="segmented" role="tablist">
+              <button class="seg-btn active" data-news-cat="all">全部</button>
+              <button class="seg-btn" data-news-cat="world">国际大事</button>
+              <button class="seg-btn" data-news-cat="finance">财经快讯</button>
+            </div>
+            <input type="search" id="newsSearch" placeholder="筛选关键词（如 美联储、中东、央行）" />
+          </div>
+
+          <div id="newsList" class="news-list">
+            <div class="empty-cell">正在加载实时资讯...</div>
+          </div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <!-- 轻量化可拖拽悬浮条 -->
+  <div id="floatingBar" class="floating-bar" role="region" aria-label="轻量化黄金行情悬浮条">
+    <div class="float-drag" id="floatDragHandle" title="按住拖动到任意位置">⋮⋮</div>
+    <div class="float-items">
+      <div class="float-item">
+        <span class="float-label">AU9999</span>
+        <strong class="float-val num" id="fltAuPrice">--</strong>
+        <span class="float-pct num" id="fltAuPct">--</span>
+      </div>
+      <span class="float-sep float-extra"></span>
+      <div class="float-item float-extra">
+        <span class="float-label">XAU/USD</span>
+        <strong class="float-val num" id="fltXauPrice">--</strong>
+        <span class="float-pct num" id="fltXauPct">--</span>
+      </div>
+      <span class="float-sep float-extra"></span>
+      <div class="float-item float-extra">
+        <span class="float-label">浮盈</span>
+        <strong class="float-val num" id="fltPnl">--</strong>
+      </div>
+    </div>
+    <div class="float-actions">
+      <button class="float-icon-btn" id="floatPipBtn" title="弹出置顶迷你小窗（切换标签页也能看）">⧉</button>
+      <button class="float-icon-btn" id="floatCollapseBtn" title="收起 / 展开">−</button>
+      <button class="float-icon-btn" id="floatCloseBtn" title="隐藏悬浮条">×</button>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
