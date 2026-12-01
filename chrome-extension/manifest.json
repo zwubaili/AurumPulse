@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "AurumPulse · 黄金实时悬浮条",
+  "version": "1.1.0",
+  "description": "常驻浏览器任意网页的轻量化黄金行情悬浮条（AU9999 / XAU/USD / 持仓浮盈），支持价格预警角标闪烁、系统弹窗与悬浮条呼吸灯提醒。",
+  "permissions": [
+    "storage",
+    "alarms",
+    "notifications"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:8765/*",
+    "https://hq.sinajs.cn/*"
+  ],
+  "icons": {
+    "128": "icon.png"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "AurumPulse 黄金悬浮条",
+    "default_icon": "icon.png",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
