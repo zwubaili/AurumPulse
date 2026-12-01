@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>AurumPulse 悬浮条设置</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      width: 260px;
+      padding: 14px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+      background: #171a21;
+      color: #eef1f6;
+      font-size: 13px;
+    }
+    h1 { font-size: 14px; margin-bottom: 12px; display: flex; align-items: center; gap: 8px; }
+    .badge { background: linear-gradient(135deg, #f3d078, #c6922c); color: #16181d; font-weight: 800; font-size: 11px; padding: 2px 6px; border-radius: 6px; }
+    .row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+    select, button {
+      background: #1f242e;
+      color: #eef1f6;
+      border: 1px solid #2a303d;
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .btn-primary {
+      width: 100%;
+      background: #e5b95c;
+      color: #16181d;
+      border-color: #e5b95c;
+      font-weight: 600;
+      margin-top: 4px;
+    }
+    .btn-ghost { width: 100%; margin-top: 8px; }
+    .hint { font-size: 11px; color: #939db0; margin-top: 10px; line-height: 1.4; }
+  </style>
+</head>
+<body>
+  <h1><span class="badge">Au</span> AurumPulse 悬浮条</h1>
+
+  <div id="alertBox" style="display:none;background:rgba(245,158,11,0.16);border:1px solid #f59e0b;border-radius:8px;padding:8px;margin-bottom:10px;font-size:12px;line-height:1.4;">
+    <div id="alertMsg" style="margin-bottom:6px;"></div>
+    <button id="dismissAlertBtn" style="width:100%;background:#f59e0b;color:#16181d;border:none;font-weight:700;">知道了（停止闪烁）</button>
+  </div>
+
+  <div class="row">
+    <span>网页常驻悬浮条</span>
+    <input type="checkbox" id="enabledChk" />
+  </div>
+
+  <div class="row">
+    <span>极简胶囊模式</span>
+    <input type="checkbox" id="compactChk" />
+  </div>
+
+  <div class="row">
+    <span>主题风格</span>
+    <select id="themeSel">
+      <option value="system">跟随系统</option>
+      <option value="light">浅色模式</option>
+      <option value="dark">深色模式</option>
+    </select>
+  </div>
+
+  <button class="btn-primary" id="openAppBtn">打开本地完整终端</button>
+  <button class="btn-ghost" id="resetPosBtn">重置悬浮条位置</button>
+
+  <p class="hint" id="statusHint">提示：即使未启动本地终端，插件也会自动直连实时金价。</p>
+
+  <script src="popup.js"></script>
+</body>
+</html>
