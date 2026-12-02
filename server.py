@@ -14,6 +14,8 @@ import math
 import os
 import re
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -22,6 +24,8 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+import updater
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
@@ -35,6 +39,12 @@ TROY_OUNCE_GRAMS = 31.1034768
 _cache_lock = threading.Lock()
 _market_cache = {"ts": 0.0, "data": None}
 _news_cache = {"ts": 0.0, "data": None}
+_ui_state = {
+    "float_enabled": False,
+    "compact": False,
+    "pos": None,
+    "updated_ts": 0,
+}
 
 
 def get_db():
@@ -335,6 +345,8 @@ def get_market_data(force=False):
 
     result = {
         "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "app_version": f"v{updater.APP_VERSION}",
+        "ui_state": dict(_ui_state),
         "source": m["source"],
         "live": m["live"],
         "xau_usd": m["xau_usd"],
@@ -606,6 +618,18 @@ class GoldAppHandler(SimpleHTTPRequestHandler):
             self.send_json({"alerts": rows})
             return
 
+        if path == "/api/update/check":
+            try:
+                self.send_json(updater.check_update())
+            except Exception as e:
+                self.send_json({"error": f"检查更新失败: {e}"}, status=502)
+            return
+
+        if path == "/api/ui-state":
+            with _cache_lock:
+                self.send_json(dict(_ui_state))
+            return
+
         if path == "/":
             self.path = "/index.html"
         return super().do_GET()
@@ -682,6 +706,43 @@ class GoldAppHandler(SimpleHTTPRequestHandler):
                 self.send_json({"id": alert_id, "ok": True}, status=201)
             except Exception as e:
                 self.send_json({"error": str(e)}, status=400)
+            return
+
+        if path == "/api/ui-state":
+            try:
+                body = self.read_json_body()
+                with _cache_lock:
+                    if "float_enabled" in body:
+                        _ui_state["float_enabled"] = bool(body["float_enabled"])
+                    if "compact" in body:
+                        _ui_state["compact"] = bool(body["compact"])
+                    if "pos" in body:
+                        _ui_state["pos"] = body["pos"]
+                    _ui_state["updated_ts"] = int(body.get("updated_ts") or int(time.time() * 1000))
+                    # 同步刷新行情缓存中的 ui_state
+                    if _market_cache["data"]:
+                        _market_cache["data"]["ui_state"] = dict(_ui_state)
+                    self.send_json(dict(_ui_state))
+            except Exception as e:
+                self.send_json({"error": str(e)}, status=400)
+            return
+
+        if path == "/api/update/apply":
+            try:
+                body = self.read_json_body()
+                force = bool(body.get("force", False))
+                res = updater.apply_update(force=force)
+                self.send_json(res)
+                if res.get("updated"):
+                    def _restart_later():
+                        time.sleep(1.0)
+                        vbs = os.path.join(BASE_DIR, "start_silent.vbs")
+                        if os.name == "nt" and os.path.exists(vbs):
+                            subprocess.Popen(["wscript.exe", vbs], cwd=BASE_DIR)
+                        os._exit(0)
+                    threading.Thread(target=_restart_later, daemon=True).start()
+            except Exception as e:
+                self.send_json({"error": f"更新失败: {e}"}, status=500)
             return
 
         m_toggle = re.match(r"^/api/alerts/(\d+)/toggle$", path)
