@@ -106,6 +106,7 @@ async function fetchFromLocalServer() {
     return {
       source: "local",
       updatedAt: market.updated_at,
+      uiState: market.ui_state || null,
       au9999: market.au9999,
       xau_usd: market.xau_usd,
       pnl: portfolio ? portfolio.summary.unrealized_pnl_cny : null,
@@ -191,6 +192,50 @@ async function handleTriggeredAlerts(list) {
   });
 }
 
+let lastSyncedUiTs = 0;
+
+function pushUiStateToLocal(patch) {
+  const ts = Date.now();
+  lastSyncedUiTs = ts;
+  fetch(`${LOCAL_BASE}/api/ui-state`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...patch, updated_ts: ts }),
+  }).catch(() => {});
+}
+
+async function applyServerUiState(st) {
+  if (!st || !st.updated_ts || st.updated_ts <= lastSyncedUiTs) return;
+  lastSyncedUiTs = st.updated_ts;
+  const cur = await chrome.storage.local.get(["settings", "floatEnabled"]);
+  const nextSettings = {
+    ...DEFAULT_SETTINGS,
+    ...(cur.settings || {}),
+    compact: !!st.compact,
+    pos: st.pos ?? null,
+  };
+  await chrome.storage.local.set({
+    settings: nextSettings,
+    floatEnabled: !!st.float_enabled,
+    ...(st.float_enabled ? {} : { activeTabId: null }),
+  });
+  if (st.float_enabled) {
+    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tabs && tabs[0] && tabs[0].id) {
+      syncActiveTab(tabs[0].id);
+    }
+  }
+}
+
+// 插件侧（拖动位置、极简胶囊模式）变更时，自动同步给本地终端
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local") return;
+  if (changes.settings && changes.settings.newValue) {
+    const s = changes.settings.newValue;
+    pushUiStateToLocal({ compact: !!s.compact, pos: s.pos ?? null });
+  }
+});
+
 async function refreshQuote() {
   let quote = null;
   try {
@@ -211,6 +256,9 @@ async function refreshQuote() {
   }
 
   await chrome.storage.local.set({ latestQuote: quote });
+  if (quote.uiState) {
+    await applyServerUiState(quote.uiState);
+  }
 
   if (quote.triggeredAlerts && quote.triggeredAlerts.length) {
     await handleTriggeredAlerts(quote.triggeredAlerts);
@@ -331,6 +379,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         floatEnabled: true,
         activeTabId: targetTabId,
       });
+      pushUiStateToLocal({ float_enabled: true, compact: !!nextSettings.compact, pos: null });
       if (targetTabId !== null) {
         chrome.tabs.sendMessage(
           targetTabId,
@@ -345,8 +394,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
-  // 关闭悬浮条：全局关闭
+  // 关闭悬浮条：全局关闭并同步给本地终端
   if (msg.type === "HIDE_FLOAT") {
+    pushUiStateToLocal({ float_enabled: false });
     chrome.storage.local.set({ floatEnabled: false, activeTabId: null }).then(() => {
       sendResponse({ ok: true, floatEnabled: false, activeTabId: null });
     });
