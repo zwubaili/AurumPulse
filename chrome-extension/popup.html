@@ -2,72 +2,279 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <title>AurumPulse 悬浮条设置</title>
+  <title>AurumPulse 悬浮条</title>
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      width: 260px;
-      padding: 14px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
-      background: #171a21;
-      color: #eef1f6;
-      font-size: 13px;
+    :root {
+      --bg: #f6f7f9;
+      --pill-bg: rgba(255, 255, 255, 0.9);
+      --pill-hover: rgba(255, 255, 255, 0.98);
+      --surface-2: #eef0f4;
+      --border: rgba(15, 23, 42, 0.08);
+      --text: #16181d;
+      --muted: #667085;
+      --gold: #c6922c;
+      --gold-grad: linear-gradient(135deg, #e7bd5a, #c6922c);
+      --track-off: rgba(102, 112, 133, 0.28);
     }
-    h1 { font-size: 14px; margin-bottom: 12px; display: flex; align-items: center; gap: 8px; }
-    .badge { background: linear-gradient(135deg, #f3d078, #c6922c); color: #16181d; font-weight: 800; font-size: 11px; padding: 2px 6px; border-radius: 6px; }
-    .row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
-    select, button {
-      background: #1f242e;
-      color: #eef1f6;
-      border: 1px solid #2a303d;
-      border-radius: 8px;
-      padding: 6px 10px;
+    :root[data-theme="dark"] {
+      --bg: #0f1115;
+      --pill-bg: rgba(34, 39, 49, 0.88);
+      --pill-hover: rgba(42, 48, 61, 0.96);
+      --surface-2: #171a21;
+      --border: rgba(255, 255, 255, 0.09);
+      --text: #eef1f6;
+      --muted: #939db0;
+      --gold: #e5b95c;
+      --gold-grad: linear-gradient(135deg, #f3d078, #c6922c);
+      --track-off: rgba(147, 157, 176, 0.28);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      width: 280px;
+      padding: 12px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13px;
+      line-height: 1.4;
+      user-select: none;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* 新版本更新提示条 */
+    .update-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 12px;
+      margin-bottom: 10px;
+      border-radius: 14px;
+      background: rgba(229, 185, 92, 0.14);
+      border: 1px solid rgba(229, 185, 92, 0.45);
+      color: var(--gold);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .update-bar:hover {
+      background: rgba(229, 185, 92, 0.22);
+    }
+
+    /* 预警提醒条 */
+    .alert-box {
+      display: none;
+      background: rgba(245, 158, 11, 0.14);
+      border: 1px solid rgba(245, 158, 11, 0.55);
+      border-radius: 14px;
+      padding: 9px 12px;
+      margin-bottom: 10px;
+      font-size: 12px;
+    }
+    .alert-box button {
+      margin-top: 7px;
+      width: 100%;
+      border: none;
+      border-radius: 9px;
+      padding: 6px;
+      background: var(--gold-grad);
+      color: #16181d;
+      font-family: inherit;
+      font-weight: 600;
       font-size: 12px;
       cursor: pointer;
     }
-    .btn-primary {
-      width: 100%;
-      background: #e5b95c;
-      color: #16181d;
-      border-color: #e5b95c;
-      font-weight: 600;
-      margin-top: 4px;
+
+    /* 主控毛玻璃胶囊行 */
+    .control-pill {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 16px;
+      border-radius: 999px;
+      background: var(--pill-bg);
+      border: 1px solid var(--border);
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      transition: background 0.18s ease;
     }
-    .btn-ghost { width: 100%; margin-top: 8px; }
-    .hint { font-size: 11px; color: #939db0; margin-top: 10px; line-height: 1.4; }
+    .control-pill:hover {
+      background: var(--pill-hover);
+    }
+
+    /* 统一的一级选项标题样式 */
+    .item-label {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      letter-spacing: 0.01em;
+      white-space: nowrap;
+    }
+
+    .pill-title-wrap {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .pill-sub {
+      font-size: 11.5px;
+      font-weight: 400;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* 统一尺寸的圆润拨动开关 */
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 40px;
+      height: 22px;
+      flex-shrink: 0;
+      cursor: pointer;
+    }
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .slider {
+      position: absolute;
+      inset: 0;
+      border-radius: 999px;
+      background: var(--track-off);
+      transition: background 0.22s ease;
+      box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.2);
+    }
+    .slider::before {
+      content: "";
+      position: absolute;
+      width: 18px;
+      height: 18px;
+      left: 2px;
+      top: 2px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.25);
+      transition: transform 0.22s cubic-bezier(0.34, 1.4, 0.64, 1);
+    }
+    .switch input:checked + .slider {
+      background: var(--gold-grad);
+    }
+    .switch input:checked + .slider::before {
+      transform: translateX(18px);
+    }
+
+    /* 设置卡片 */
+    .panel {
+      margin-top: 10px;
+      padding: 14px 16px;
+      border-radius: 18px;
+      background: var(--pill-bg);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    select {
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 5px 10px;
+      outline: none;
+      cursor: pointer;
+    }
+
+    .btn-link {
+      width: 100%;
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      border-radius: 11px;
+      padding: 8px 10px;
+      cursor: pointer;
+      transition: border-color 0.15s, color 0.15s;
+    }
+    .btn-link:hover {
+      border-color: var(--gold);
+      color: var(--gold);
+    }
+
+    .hint {
+      font-size: 11.5px;
+      font-weight: 400;
+      color: var(--muted);
+      text-align: center;
+    }
   </style>
 </head>
 <body>
-  <h1><span class="badge">Au</span> AurumPulse 悬浮条</h1>
-
-  <div id="alertBox" style="display:none;background:rgba(245,158,11,0.16);border:1px solid #f59e0b;border-radius:8px;padding:8px;margin-bottom:10px;font-size:12px;line-height:1.4;">
-    <div id="alertMsg" style="margin-bottom:6px;"></div>
-    <button id="dismissAlertBtn" style="width:100%;background:#f59e0b;color:#16181d;border:none;font-weight:700;">知道了（停止闪烁）</button>
+  <div class="update-bar" id="updateBar" title="点击前往 GitHub 下载最新版本">
+    <span id="updateText">🎉 发现新版本</span>
+    <span>下载 ↗</span>
   </div>
 
-  <div class="row">
-    <span>网页常驻悬浮条</span>
-    <input type="checkbox" id="enabledChk" />
+  <div class="alert-box" id="alertBox">
+    <div id="alertMsg"></div>
+    <button id="dismissAlertBtn">知道了（停止闪烁）</button>
   </div>
 
-  <div class="row">
-    <span>极简胶囊模式</span>
-    <input type="checkbox" id="compactChk" />
+  <!-- 主控毛玻璃胶囊行 -->
+  <div class="control-pill">
+    <div class="pill-title-wrap">
+      <span class="item-label">悬浮条</span>
+      <span class="pill-sub" id="pillSub">(已关闭)</span>
+    </div>
+    <label class="switch" title="开启或关闭悬浮条">
+      <input type="checkbox" id="floatSwitch" />
+      <span class="slider"></span>
+    </label>
   </div>
 
-  <div class="row">
-    <span>主题风格</span>
-    <select id="themeSel">
-      <option value="system">跟随系统</option>
-      <option value="light">浅色模式</option>
-      <option value="dark">深色模式</option>
-    </select>
+  <!-- 直接展示全部设置 -->
+  <div class="panel">
+    <div class="row">
+      <span class="item-label">极简胶囊模式</span>
+      <label class="switch">
+        <input type="checkbox" id="compactChk" />
+        <span class="slider"></span>
+      </label>
+    </div>
+
+    <div class="row">
+      <span class="item-label">主题风格</span>
+      <select id="themeSel">
+        <option value="system">跟随系统</option>
+        <option value="light">浅色模式</option>
+        <option value="dark">深色模式</option>
+      </select>
+    </div>
+
+    <button class="btn-link" id="openAppBtn">打开本地完整终端 ↗</button>
+    <p class="hint" id="statusHint">开启后自动置顶、重置位置并跟随当前页面</p>
   </div>
-
-  <button class="btn-primary" id="openAppBtn">打开本地完整终端</button>
-  <button class="btn-ghost" id="resetPosBtn">重置悬浮条位置</button>
-
-  <p class="hint" id="statusHint">提示：即使未启动本地终端，插件也会自动直连实时金价。</p>
 
   <script src="popup.js"></script>
 </body>
