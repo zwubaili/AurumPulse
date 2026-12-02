@@ -189,6 +189,14 @@
       align-items: center;
       justify-content: space-between;
       gap: 10px;
+      transition: opacity 0.18s ease;
+    }
+    .row.disabled {
+      opacity: 0.42;
+      pointer-events: none;
+    }
+    .row.disabled .switch input:checked + .slider {
+      background: var(--track-off);
     }
 
     select {
@@ -222,6 +230,18 @@
       color: var(--gold);
     }
 
+    .btn-link.highlight {
+      background: var(--gold-grad);
+      color: #16181d;
+      border-color: transparent;
+    }
+
+    .btn-group {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
     .hint {
       font-size: 11.5px;
       font-weight: 400;
@@ -231,9 +251,9 @@
   </style>
 </head>
 <body>
-  <div class="update-bar" id="updateBar" title="点击前往 GitHub 下载最新版本">
+  <div class="update-bar" id="updateBar" title="点击立即后台自动更新">
     <span id="updateText">🎉 发现新版本</span>
-    <span>下载 ↗</span>
+    <span>一键更新</span>
   </div>
 
   <div class="alert-box" id="alertBox">
@@ -255,7 +275,7 @@
 
   <!-- 直接展示全部设置 -->
   <div class="panel">
-    <div class="row">
+    <div class="row" id="compactRow">
       <span class="item-label">极简胶囊模式</span>
       <label class="switch">
         <input type="checkbox" id="compactChk" />
@@ -272,7 +292,10 @@
       </select>
     </div>
 
-    <button class="btn-link" id="openAppBtn">打开本地完整终端 ↗</button>
+    <div class="btn-group">
+      <button class="btn-link" id="openAppBtn">打开本地完整终端 ↗</button>
+      <button class="btn-link" id="updateBtn">检查更新</button>
+    </div>
     <p class="hint" id="statusHint">开启后自动置顶、重置位置并跟随当前页面</p>
   </div>
 
