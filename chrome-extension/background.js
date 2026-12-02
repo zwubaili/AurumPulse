@@ -1,13 +1,41 @@
 // AurumPulse Chrome Extension - Background Service Worker
-// 支持：
-// 1. 优先从本地 AurumPulse 终端拉取行情、持仓浮盈与价格预警；未启动时降级直连公开行情
-// 2. 触发预警时：工具栏角标交替闪烁 + Windows/Chrome 系统级桌面弹窗 + 同步所有网页悬浮条呼吸灯高亮
+// 极简排他逻辑：全浏览器仅维护唯一 activeTabId，点击显示时自动重置位置并仅在当前页置顶显示
 
 const LOCAL_BASE = "http://127.0.0.1:8765";
 const TROY_OUNCE_GRAMS = 31.1034768;
+const GITHUB_LATEST_API = "https://api.github.com/repos/zwubaili/AurumPulse/releases/latest";
+
+function compareSemver(a, b) {
+  const pa = String(a || "").replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || "").replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] || 0) > (pb[i] || 0)) return 1;
+    if ((pa[i] || 0) < (pb[i] || 0)) return -1;
+  }
+  return 0;
+}
+
+async function checkGithubUpdate() {
+  try {
+    const res = await fetch(GITHUB_LATEST_API, { headers: { Accept: "application/vnd.github+json" } });
+    if (!res.ok) return;
+    const data = await res.json();
+    const latest = (data.tag_name || "").trim();
+    const current = chrome.runtime.getManifest().version;
+    if (latest && compareSemver(latest, current) > 0) {
+      await chrome.storage.local.set({
+        updateInfo: {
+          version: latest,
+          url: data.html_url || "https://github.com/zwubaili/AurumPulse/releases/latest",
+        },
+      });
+    } else {
+      await chrome.storage.local.remove("updateInfo");
+    }
+  } catch (_) {}
+}
 
 const DEFAULT_SETTINGS = {
-  enabled: true,
   compact: false,
   themeMode: "system",
   pos: null,
@@ -17,13 +45,28 @@ let blinkTimer = null;
 let blinkPhase = false;
 let latestAuPriceText = "";
 let latestAuUp = true;
+let latestAuOpen = true;
+
+function isDomesticMarketOpen() {
+  const now = new Date();
+  const bj = new Date(now.getTime() + (now.getTimezoneOffset() + 480) * 60000);
+  const wd = bj.getDay();
+  const hm = bj.getHours() * 60 + bj.getMinutes();
+
+  if (wd >= 1 && wd <= 5 && ((hm >= 540 && hm < 690) || (hm >= 810 && hm < 900) || hm >= 1260)) {
+    return true;
+  }
+  if (wd >= 2 && wd <= 6 && hm < 150) {
+    return true;
+  }
+  return false;
+}
 
 function updateNormalBadge() {
   if (!latestAuPriceText) return;
   chrome.action.setBadgeText({ text: latestAuPriceText });
-  chrome.action.setBadgeBackgroundColor({
-    color: latestAuUp ? "#e25d88" : "#189e8e",
-  });
+  const bgColor = !latestAuOpen ? "#71717a" : latestAuUp ? "#e25d88" : "#189e8e";
+  chrome.action.setBadgeBackgroundColor({ color: bgColor });
 }
 
 function startBadgeBlink() {
@@ -113,7 +156,7 @@ async function fetchDirectSina() {
   return {
     source: "direct",
     updatedAt: new Date().toTimeString().slice(0, 8),
-    au9999: { price: auPrice, change: auChange, change_pct: auPct },
+    au9999: { price: auPrice, change: auChange, change_pct: auPct, market_open: isDomesticMarketOpen() },
     xau_usd: { price: xauPrice, change: xauChange, change_pct: xauPct },
     pnl: null,
     pnlPct: null,
@@ -139,7 +182,6 @@ async function handleTriggeredAlerts(list) {
   await chrome.storage.local.set({ activeAlert: alertPayload });
   startBadgeBlink();
 
-  // 触发 Windows / Chrome 系统级弹窗通知
   chrome.notifications.create(`aurum-alert-${alertPayload.id}`, {
     type: "basic",
     iconUrl: "icon.png",
@@ -165,6 +207,7 @@ async function refreshQuote() {
   if (au && au.price) {
     latestAuPriceText = String(Math.round(au.price));
     latestAuUp = au.change >= 0;
+    latestAuOpen = typeof au.market_open === "boolean" ? au.market_open : isDomesticMarketOpen();
   }
 
   await chrome.storage.local.set({ latestQuote: quote });
@@ -181,23 +224,73 @@ async function refreshQuote() {
   }
 }
 
+async function syncActiveTab(tabId) {
+  const res = await chrome.storage.local.get("floatEnabled");
+  if (!res.floatEnabled) return;
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (!tab || !tab.url || (!tab.url.startsWith("http://") && !tab.url.startsWith("https://"))) {
+      await chrome.storage.local.set({ activeTabId: null });
+      return;
+    }
+    const u = new URL(tab.url);
+    if (u.hostname === "127.0.0.1" && u.port === "8765") {
+      await chrome.storage.local.set({ activeTabId: null });
+      return;
+    }
+    // 换页面时若该旧标签页还没注入脚本，自动补注，确保切换标签页无缝保持显示
+    try {
+      await chrome.scripting.executeScript({ target: { tabId }, files: ["content.js"] });
+    } catch (_) {}
+    await chrome.storage.local.set({ activeTabId: tabId });
+    chrome.tabs.sendMessage(tabId, { type: "SYNC_TAB_STATE", myTabId: tabId, activeTabId: tabId }, () => {
+      void chrome.runtime.lastError;
+    });
+  } catch (_) {}
+}
+
+chrome.tabs.onActivated.addListener(({ tabId }) => {
+  syncActiveTab(tabId);
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.status === "complete" && tab && tab.active) {
+    syncActiveTab(tabId);
+  }
+});
+
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  const res = await chrome.storage.local.get("activeTabId");
+  if (res.activeTabId === tabId) {
+    await chrome.storage.local.set({ activeTabId: null });
+  }
+});
+
 chrome.runtime.onInstalled.addListener(async () => {
   const cur = await chrome.storage.local.get("settings");
   if (!cur.settings) {
     await chrome.storage.local.set({ settings: DEFAULT_SETTINGS });
   }
+  await chrome.storage.local.set({ floatEnabled: false, activeTabId: null });
   chrome.alarms.create("aurum_poll", { periodInMinutes: 0.25 });
+  chrome.alarms.create("aurum_update_check", { periodInMinutes: 720 });
   refreshQuote();
+  checkGithubUpdate();
 });
 
-chrome.runtime.onStartup.addListener(() => {
+chrome.runtime.onStartup.addListener(async () => {
+  await chrome.storage.local.set({ activeTabId: null });
   chrome.alarms.create("aurum_poll", { periodInMinutes: 0.25 });
+  chrome.alarms.create("aurum_update_check", { periodInMinutes: 720 });
   refreshQuote();
+  checkGithubUpdate();
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === "aurum_poll") {
     refreshQuote();
+  } else if (alarm.name === "aurum_update_check") {
+    checkGithubUpdate();
   }
 });
 
@@ -207,16 +300,55 @@ chrome.notifications.onClicked.addListener(() => {
   stopBadgeBlink();
 });
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg) return;
+
+  if (msg.type === "GET_MY_TAB_ID") {
+    sendResponse({ tabId: sender.tab ? sender.tab.id : null });
+    return;
+  }
+
   if (msg.type === "REFRESH_NOW") {
     refreshQuote().then(() => sendResponse({ ok: true }));
     return true;
   }
+
   if (msg.type === "DISMISS_ALERT") {
     chrome.storage.local.remove("activeAlert").then(() => {
       stopBadgeBlink();
       sendResponse({ ok: true });
+    });
+    return true;
+  }
+
+  // 显示悬浮条：开启跟随（换页面自动保持）+ 自动重置位置 + 仅当前活跃页唯一显示
+  if (msg.type === "SHOW_FLOAT") {
+    const targetTabId = msg.tabId ?? (sender.tab ? sender.tab.id : null);
+    chrome.storage.local.get("settings", async (res) => {
+      const nextSettings = { ...DEFAULT_SETTINGS, ...(res.settings || {}), pos: null };
+      await chrome.storage.local.set({
+        settings: nextSettings,
+        floatEnabled: true,
+        activeTabId: targetTabId,
+      });
+      if (targetTabId !== null) {
+        chrome.tabs.sendMessage(
+          targetTabId,
+          { type: "SYNC_TAB_STATE", myTabId: targetTabId, activeTabId: targetTabId },
+          () => {
+            void chrome.runtime.lastError;
+          }
+        );
+      }
+      sendResponse({ ok: true, floatEnabled: true, activeTabId: targetTabId });
+    });
+    return true;
+  }
+
+  // 关闭悬浮条：全局关闭
+  if (msg.type === "HIDE_FLOAT") {
+    chrome.storage.local.set({ floatEnabled: false, activeTabId: null }).then(() => {
+      sendResponse({ ok: true, floatEnabled: false, activeTabId: null });
     });
     return true;
   }
