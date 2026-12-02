@@ -252,6 +252,31 @@ body {
   font-weight: 500;
 }
 
+.badge-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.status-tag {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-weight: 600;
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+
+.status-tag.open {
+  background: var(--down-bg);
+  color: var(--down);
+}
+
+.status-tag.closed {
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+
 .badge {
   font-size: 11px;
   padding: 2px 8px;
@@ -295,6 +320,13 @@ body {
 .down-pill {
   color: var(--down);
   background: var(--down-bg);
+}
+.closed-num {
+  color: var(--text-muted);
+}
+.closed-pill {
+  color: var(--text-muted);
+  background: var(--surface-2);
 }
 
 .range, .muted {
