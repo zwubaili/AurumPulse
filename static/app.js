@@ -99,11 +99,14 @@
     // AU9999
     const au = m.au9999;
     const auUp = au.change >= 0;
+    const auOpen = au.market_open !== false;
     $("auPrice").textContent = `¥${fmtNum(au.price, 2)}`;
-    $("auPrice").className = `ticker-price num ${auUp ? "up" : "down"}`;
+    $("auPrice").className = `ticker-price num ${!auOpen ? "closed-num" : auUp ? "up" : "down"}`;
     $("auDelta").textContent = `${signStr(au.change, 2)} (${signStr(au.change_pct, 2)}%)`;
-    $("auDelta").className = `delta num ${auUp ? "up-pill" : "down-pill"}`;
+    $("auDelta").className = `delta num ${!auOpen ? "closed-pill" : auUp ? "up-pill" : "down-pill"}`;
     $("auRange").textContent = `高 ${fmtNum(au.high, 2)} / 低 ${fmtNum(au.low, 2)}`;
+    $("auMarketStatus").textContent = au.market_status || "--";
+    $("auMarketStatus").className = `status-tag ${auOpen ? "open" : "closed"}`;
 
     // XAU/USD
     const xau = m.xau_usd;
@@ -113,6 +116,8 @@
     $("xauDelta").textContent = `${signStr(xau.change, 2)} (${signStr(xau.change_pct, 2)}%)`;
     $("xauDelta").className = `delta num ${xauUp ? "up-pill" : "down-pill"}`;
     $("xauRange").textContent = `高 ${fmtNum(xau.high, 2)} / 低 ${fmtNum(xau.low, 2)}`;
+    $("xauMarketStatus").textContent = xau.market_status || "--";
+    $("xauMarketStatus").className = `status-tag ${xau.market_open ? "open" : "closed"}`;
 
     // 汇率与内外盘溢价
     $("fxPrice").textContent = fmtNum(m.usd_cny, 4);
@@ -565,12 +570,14 @@
     const au = m.au9999;
     const xau = m.xau_usd;
     const auUp = au.change >= 0;
+    const auOpen = au.market_open !== false;
+    const auCls = !auOpen ? "closed-num" : auUp ? "up" : "down";
     const xauUp = xau.change >= 0;
 
     $("fltAuPrice").textContent = `¥${fmtNum(au.price, 2)}`;
-    $("fltAuPrice").className = `float-val num ${auUp ? "up" : "down"}`;
+    $("fltAuPrice").className = `float-val num ${auCls}`;
     $("fltAuPct").textContent = `${signStr(au.change_pct, 2)}%`;
-    $("fltAuPct").className = `float-pct num ${auUp ? "up" : "down"}`;
+    $("fltAuPct").className = `float-pct num ${auCls}`;
 
     $("fltXauPrice").textContent = `$${fmtNum(xau.price, 2)}`;
     $("fltXauPrice").className = `float-val num ${xauUp ? "up" : "down"}`;
@@ -592,7 +599,7 @@
       const elPnl = doc.getElementById("pipPnl");
       if (elAu) {
         elAu.textContent = `¥${fmtNum(au.price, 2)} (${signStr(au.change_pct, 2)}%)`;
-        elAu.className = `val ${auUp ? "up" : "down"}`;
+        elAu.className = `val ${!auOpen ? "closed" : auUp ? "up" : "down"}`;
       }
       if (elXau) {
         elXau.textContent = `$${fmtNum(xau.price, 2)} (${signStr(xau.change_pct, 2)}%)`;
@@ -622,7 +629,7 @@
         .item{display:flex;align-items:baseline;gap:6px;white-space:nowrap}
         .lbl{font-size:11px;color:${muted}}
         .val{font-size:13px;font-weight:700}
-        .up{color:${up}} .down{color:${down}}
+        .up{color:${up}} .down{color:${down}} .closed{color:${muted}}
       </style></head><body>
         <div class="item"><span class="lbl">AU9999</span><span id="pipAu" class="val">--</span></div>
         <div class="item"><span class="lbl">XAU</span><span id="pipXau" class="val">--</span></div>
@@ -635,6 +642,14 @@
         pipWindow.document.open();
         pipWindow.document.write(html);
         pipWindow.document.close();
+        // 排他性：打开置顶小窗时隐藏页内悬浮条，关闭后恢复
+        const bar = $("floatingBar");
+        const wasHidden = bar.classList.contains("hidden");
+        bar.classList.add("hidden");
+        pipWindow.addEventListener("pagehide", () => {
+          pipWindow = null;
+          if (!wasHidden) bar.classList.remove("hidden");
+        });
       } else {
         pipWindow = window.open("", "AurumPulseMiniBar", "width=430,height=64,menubar=no,toolbar=no,location=no,status=no");
         if (pipWindow) {
