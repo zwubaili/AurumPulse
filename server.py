@@ -279,6 +279,32 @@ def evaluate_alerts(au_price, xau_price):
     return triggered_now
 
 
+def get_market_status():
+    """按北京时间判断国内沪金与国际现货黄金当前处于交易中还是休市中"""
+    now = datetime.now()
+    wd = now.weekday()  # 0=周一 ... 6=周日
+    hm = now.hour * 60 + now.minute
+
+    # 国内沪金：周一~周五 09:00-11:30, 13:30-15:00, 21:00-24:00；周二~周六 00:00-02:30
+    au_open = False
+    if wd <= 4 and ((540 <= hm < 690) or (810 <= hm < 900) or (hm >= 1260)):
+        au_open = True
+    elif 1 <= wd <= 5 and hm < 150:
+        au_open = True
+
+    # 国际现货黄金 XAU/USD：周六 05:00 ~ 周一 06:00 休市，其余时间 24h 交易
+    xau_open = True
+    if (wd == 5 and hm >= 300) or (wd == 6) or (wd == 0 and hm < 360):
+        xau_open = False
+
+    return {
+        "au_open": au_open,
+        "au_status": "交易中" if au_open else "休市中",
+        "xau_open": xau_open,
+        "xau_status": "交易中" if xau_open else "休市中",
+    }
+
+
 def get_market_data(force=False):
     now = time.time()
     with _cache_lock:
@@ -301,6 +327,11 @@ def get_market_data(force=False):
 
     history = record_and_get_history(xau_p, au_p, fx)
     triggered_alerts = evaluate_alerts(au_p, xau_p)
+    st = get_market_status()
+    m["au9999"]["market_open"] = st["au_open"]
+    m["au9999"]["market_status"] = st["au_status"]
+    m["xau_usd"]["market_open"] = st["xau_open"]
+    m["xau_usd"]["market_status"] = st["xau_status"]
 
     result = {
         "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
