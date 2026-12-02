@@ -136,6 +136,11 @@
     }
 
     drawChart();
+    if (m.app_version && $("updateBtn") && $("updateBtn").textContent === "检查更新") {
+      $("updateBtn").textContent = `检查更新 ${m.app_version}`;
+      $("updateBtn").dataset.defaultText = `检查更新 ${m.app_version}`;
+    }
+    if (m.ui_state) syncFloatFromServer(m.ui_state);
     updateFloatingBar();
     handleTriggeredAlerts(m.triggered_alerts || []);
   }
@@ -447,6 +452,42 @@
     // 刷新按钮
     $("refreshAllBtn").addEventListener("click", () => refreshAll(true));
 
+    // 检查更新（与插件完全相同的逻辑：带版本号、不跳转、无更新弹窗提示、有更新直接后台自动更新）
+    $("updateBtn").addEventListener("click", async () => {
+      const btn = $("updateBtn");
+      const defaultText = btn.dataset.defaultText || "检查更新";
+      btn.disabled = true;
+      btn.textContent = "检查中...";
+      try {
+        const info = await api("/api/update/check");
+        const verText = `检查更新 ${info.current_version}`;
+        btn.dataset.defaultText = verText;
+        if (!info.has_update) {
+          btn.textContent = "当前已是最新版";
+          alert(`当前已是最新版（${info.current_version}）`);
+          setTimeout(() => {
+            btn.textContent = verText;
+          }, 2000);
+          return;
+        }
+        btn.textContent = `正在后台更新 ${info.latest_version}...`;
+        btn.className = "btn btn-primary";
+        const res = await api("/api/update/apply", { method: "POST", body: JSON.stringify({}) });
+        btn.textContent = `已更新至 ${info.latest_version}`;
+        btn.className = "btn btn-ghost";
+        alert(`${res.message}\n\n服务正在后台自动重启，页面即将刷新；如 Chrome 插件有更新，请到扩展管理页点一下刷新 ↻。`);
+        if (res.updated) {
+          setTimeout(() => location.reload(), 2000);
+        }
+      } catch (err) {
+        alert(err.message);
+        btn.textContent = defaultText;
+        btn.className = "btn btn-ghost";
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
     // 通知权限
     $("notifyPermBtn").addEventListener("click", async () => {
       if (!("Notification" in window)) {
@@ -664,6 +705,50 @@
     }
   }
 
+  let lastUiSyncTs = 0;
+
+  function pushUiState(patch) {
+    const ts = Date.now();
+    lastUiSyncTs = ts;
+    api("/api/ui-state", {
+      method: "POST",
+      body: JSON.stringify({ ...patch, updated_ts: ts }),
+    }).catch(() => {});
+  }
+
+  function applyFloatPos(bar, pos) {
+    if (!pos) {
+      bar.style.left = "auto";
+      bar.style.top = "auto";
+      bar.style.right = "24px";
+      bar.style.bottom = "24px";
+      return;
+    }
+    const rect = bar.getBoundingClientRect();
+    const w = rect.width || 280;
+    const h = rect.height || 44;
+    const left = Math.max(8, Math.min(window.innerWidth - w - 8, pos.left));
+    const top = Math.max(8, Math.min(window.innerHeight - h - 8, pos.top));
+    bar.style.left = `${left}px`;
+    bar.style.top = `${top}px`;
+    bar.style.right = "auto";
+    bar.style.bottom = "auto";
+  }
+
+  function syncFloatFromServer(st) {
+    if (!st || !st.updated_ts || st.updated_ts <= lastUiSyncTs) return;
+    lastUiSyncTs = st.updated_ts;
+    const bar = $("floatingBar");
+    const collapseBtn = $("floatCollapseBtn");
+    if (!bar) return;
+    bar.classList.toggle("hidden", !st.float_enabled);
+    bar.classList.toggle("compact", !!st.compact);
+    if (collapseBtn) collapseBtn.textContent = st.compact ? "+" : "−";
+    if (st.float_enabled) {
+      requestAnimationFrame(() => applyFloatPos(bar, st.pos));
+    }
+  }
+
   function initFloatingBar() {
     const bar = $("floatingBar");
     const handle = $("floatDragHandle");
@@ -671,27 +756,18 @@
     const closeBtn = $("floatCloseBtn");
     const toggleBtn = $("toggleFloatBtn");
 
-    // 恢复上次位置与折叠状态
-    const savedPos = localStorage.getItem("aurum_float_pos");
-    if (savedPos) {
-      try {
-        const { left, top } = JSON.parse(savedPos);
-        bar.style.left = `${Math.max(8, Math.min(window.innerWidth - 160, left))}px`;
-        bar.style.top = `${Math.max(8, Math.min(window.innerHeight - 54, top))}px`;
-        bar.style.right = "auto";
-        bar.style.bottom = "auto";
-      } catch (_) {}
-    }
+    // 默认隐藏，等待与服务端/插件共享状态同步
+    bar.classList.add("hidden");
+    api("/api/ui-state").then(syncFloatFromServer).catch(() => {});
 
-    if (localStorage.getItem("aurum_float_compact") === "1") {
-      bar.classList.add("compact");
-      collapseBtn.textContent = "+";
-    }
-    if (localStorage.getItem("aurum_float_hidden") === "1") {
-      bar.classList.add("hidden");
-    }
+    // 切回终端页时立即同步最新共享位置与开关状态
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) {
+        api("/api/ui-state").then(syncFloatFromServer).catch(() => {});
+      }
+    });
 
-    // 拖拽逻辑
+    // 拖拽逻辑（拖动结束同步给插件）
     let dragging = false;
     let offsetX = 0;
     let offsetY = 0;
@@ -724,23 +800,30 @@
       bar.classList.remove("dragging");
       handle.releasePointerCapture(e.pointerId);
       const rect = bar.getBoundingClientRect();
-      localStorage.setItem("aurum_float_pos", JSON.stringify({ left: rect.left, top: rect.top }));
+      pushUiState({ pos: { left: rect.left, top: rect.top } });
     });
 
     collapseBtn.addEventListener("click", () => {
       const compact = bar.classList.toggle("compact");
       collapseBtn.textContent = compact ? "+" : "−";
-      localStorage.setItem("aurum_float_compact", compact ? "1" : "0");
+      pushUiState({ compact });
     });
 
     closeBtn.addEventListener("click", () => {
       bar.classList.add("hidden");
-      localStorage.setItem("aurum_float_hidden", "1");
+      pushUiState({ float_enabled: false });
     });
 
+    // 与插件完全一致：开启时自动重置位置并置顶，关闭时隐藏
     toggleBtn.addEventListener("click", () => {
-      const hidden = bar.classList.toggle("hidden");
-      localStorage.setItem("aurum_float_hidden", hidden ? "1" : "0");
+      const willShow = bar.classList.contains("hidden");
+      bar.classList.toggle("hidden", !willShow);
+      if (willShow) {
+        applyFloatPos(bar, null);
+        pushUiState({ float_enabled: true, pos: null });
+      } else {
+        pushUiState({ float_enabled: false });
+      }
     });
 
     $("floatPipBtn").addEventListener("click", openPipMiniBar);
