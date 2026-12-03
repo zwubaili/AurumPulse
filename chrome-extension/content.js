@@ -245,6 +245,7 @@
   const alertToast = el("div", { className: "alert-toast" }, [alertText, alertDismissBtn]);
 
   const drag = el("div", { className: "drag", title: "按住拖动位置", text: "⋮⋮" });
+  const auLbl = el("span", { className: "lbl", text: "AU9999" });
   const auVal = el("span", { className: "val", text: "--" });
   const auPct = el("span", { className: "pct", text: "--" });
   const xauVal = el("span", { className: "val", text: "--" });
@@ -257,7 +258,7 @@
   ]);
 
   const items = el("div", { className: "items" }, [
-    el("div", { className: "item" }, [el("span", { className: "lbl", text: "AU9999" }), auVal, auPct]),
+    el("div", { className: "item" }, [auLbl, auVal, auPct]),
     el("span", { className: "sep extra" }),
     el("div", { className: "item extra" }, [el("span", { className: "lbl", text: "XAU" }), xauVal, xauPct]),
     pnlSep,
@@ -352,11 +353,13 @@
 
   function renderQuote(q) {
     if (!q || !q.au9999) return;
-    const au = q.au9999;
+    const plat = q.platform || {};
+    const au = plat.active_quote || q.au9999;
     const xau = q.xau_usd;
     const auOpen = au.market_open !== false;
     const auCls = !auOpen ? "closed" : au.change >= 0 ? "up" : "down";
     const xauCls = xau.change >= 0 ? "up" : "down";
+    auLbl.textContent = plat.active_source === "czbank" ? "浙商" : plat.active_source === "xau_cny" ? "折合" : "AU9999";
 
     auVal.textContent = `¥${fmt(au.price)}`;
     auVal.className = `val ${auCls}`;

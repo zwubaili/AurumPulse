@@ -39,11 +39,21 @@ TROY_OUNCE_GRAMS = 31.1034768
 _cache_lock = threading.Lock()
 _market_cache = {"ts": 0.0, "data": None}
 _news_cache = {"ts": 0.0, "data": None}
+_kline_cache = {}  # key: (symbol, range) -> {"ts": float, "data": dict}
+_czbank_breaker = {"fails": 0, "cooldown_until": 0.0, "last_ok": False, "last_err": "", "last_data": None}
+_platform_state = {"last_active": None, "logs": []}
 _ui_state = {
     "float_enabled": False,
     "compact": False,
     "pos": None,
     "updated_ts": 0,
+}
+
+PLATFORM_META = {
+    "auto": {"label": "智能自动", "short": "自"},
+    "au9999": {"label": "上金所 AU9999", "short": "沪"},
+    "czbank": {"label": "浙商积存金", "short": "浙"},
+    "xau_cny": {"label": "国际折合人民币", "short": "折"},
 }
 
 
@@ -95,6 +105,34 @@ def init_db():
             usd_cny REAL NOT NULL
         )
         """
+    )
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        )
+        """
+    )
+    conn.commit()
+    conn.close()
+
+
+def get_setting(key, default=None):
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("SELECT value FROM settings WHERE key = ?", (key,))
+    row = cur.fetchone()
+    conn.close()
+    return row["value"] if row else default
+
+
+def set_setting(key, value):
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute(
+        "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, str(value)),
     )
     conn.commit()
     conn.close()
@@ -289,29 +327,164 @@ def evaluate_alerts(au_price, xau_price):
     return triggered_now
 
 
+def fetch_czbank_market():
+    """
+    通过京东金融公开接口获取浙商银行积存金实时金价（元/克），内置熔断冷却机制。
+    """
+    now = time.time()
+    if now < _czbank_breaker["cooldown_until"]:
+        return None, "冷却中"
+
+    url = "https://ms.jr.jd.com/gw/generic/hj/h5/m/latestPrice"
+    try:
+        raw = http_get(url, headers={"Referer": "https://m.jr.jd.com/"}, timeout=3)
+        payload = json.loads(raw.decode("utf-8", errors="ignore"))
+        datas = payload.get("resultData", {}).get("datas", {})
+        price = float(datas.get("price") or 0)
+        if price <= 0:
+            raise RuntimeError("CZBank price empty")
+        prev = float(datas.get("yesterdayPrice") or price)
+        change = round(price - prev, 2)
+        change_pct = round(change / prev * 100, 2) if prev else 0.0
+        quote = {
+            "price": round(price, 2),
+            "prev_close": round(prev, 2),
+            "change": change,
+            "change_pct": change_pct,
+            "high": round(max(price, prev), 2),
+            "low": round(min(price, prev), 2),
+            "source_ts": int(datas.get("time") or int(now * 1000)),
+        }
+        _czbank_breaker["fails"] = 0
+        _czbank_breaker["last_ok"] = True
+        _czbank_breaker["last_err"] = ""
+        _czbank_breaker["last_data"] = quote
+        return quote, "正常"
+    except Exception as e:
+        _czbank_breaker["fails"] += 1
+        _czbank_breaker["last_ok"] = False
+        _czbank_breaker["last_err"] = str(e)
+        if _czbank_breaker["fails"] >= 2:
+            _czbank_breaker["cooldown_until"] = now + 300
+        return None, f"异常({e})"
+
+
 def get_market_status():
-    """按北京时间判断国内沪金与国际现货黄金当前处于交易中还是休市中"""
+    """按北京时间判断上金所 AU9999、浙商积存金、国际现货黄金的精细交易状态"""
     now = datetime.now()
     wd = now.weekday()  # 0=周一 ... 6=周日
     hm = now.hour * 60 + now.minute
 
-    # 国内沪金：周一~周五 09:00-11:30, 13:30-15:00, 21:00-24:00；周二~周六 00:00-02:30
+    # 1. 上金所 AU9999：周一~五 09:00-11:30, 13:30-15:30, 20:00-24:00；周二~六 00:00-02:30
     au_open = False
-    if wd <= 4 and ((540 <= hm < 690) or (810 <= hm < 900) or (hm >= 1260)):
+    if wd <= 4 and ((540 <= hm < 690) or (810 <= hm < 930) or (hm >= 1200)):
         au_open = True
     elif 1 <= wd <= 5 and hm < 150:
         au_open = True
 
-    # 国际现货黄金 XAU/USD：周六 05:00 ~ 周一 06:00 休市，其余时间 24h 交易
-    xau_open = True
-    if (wd == 5 and hm >= 300) or (wd == 6) or (wd == 0 and hm < 360):
-        xau_open = False
+    if au_open:
+        au_status = "交易中"
+    elif (wd == 5 and hm >= 150) or wd == 6 or (wd == 0 and hm < 540):
+        au_status = "周末休市"
+    elif 690 <= hm < 810:
+        au_status = "午休 13:30开"
+    elif 930 <= hm < 1200:
+        au_status = "盘间休市 20:00开"
+    else:
+        au_status = "休市 09:00开"
+
+    # 2. 国际现货黄金 XAU/USD：周六 05:00 ~ 周一 06:00 休市，其余 24h 交易
+    xau_open = not ((wd == 5 and hm >= 300) or (wd == 6) or (wd == 0 and hm < 360))
+    xau_status = "交易中" if xau_open else "周末休市"
+
+    # 3. 浙商积存金：周一 07:00 ~ 周六 04:00 交易，其余周末休市
+    cz_open = not ((wd == 5 and hm >= 240) or (wd == 6) or (wd == 0 and hm < 420))
+    cz_status = "交易中" if cz_open else "周末休市"
 
     return {
         "au_open": au_open,
-        "au_status": "交易中" if au_open else "休市中",
+        "au_status": au_status,
         "xau_open": xau_open,
-        "xau_status": "交易中" if xau_open else "休市中",
+        "xau_status": xau_status,
+        "cz_open": cz_open,
+        "cz_status": cz_status,
+    }
+
+
+def select_active_source(preferred, au_quote, cz_quote, cz_health, xau_cny_quote, st):
+    """根据用户常驻模式与各平台实时状态，决策当前生效的国内人民币行情源"""
+    if preferred not in ("auto", "au9999", "czbank", "xau_cny"):
+        preferred = "auto"
+
+    active = "au9999"
+    reason = "上金所交易时段"
+
+    if preferred == "auto":
+        if st["au_open"]:
+            active = "au9999"
+            reason = "智能自动 · 上金所开盘"
+        elif st["cz_open"] and cz_quote:
+            active = "czbank"
+            reason = f"智能自动 · AU9999{st['au_status']}，浙商接力"
+        elif st["xau_open"]:
+            active = "xau_cny"
+            reason = "智能自动 · 国际折合人民币兜底"
+        else:
+            active = "czbank" if cz_quote else "au9999"
+            reason = "周末休市 · 保留收盘参考"
+    elif preferred == "au9999":
+        active = "au9999"
+        reason = "手动常驻 · 上金所 AU9999"
+    elif preferred == "czbank":
+        if cz_quote:
+            active = "czbank"
+            reason = "手动常驻 · 浙商积存金"
+        else:
+            active = "xau_cny"
+            reason = f"浙商接口{cz_health}，临时降级至国际折合"
+    elif preferred == "xau_cny":
+        active = "xau_cny"
+        reason = "手动常驻 · 国际折合人民币"
+
+    quote_map = {
+        "au9999": au_quote,
+        "czbank": cz_quote or xau_cny_quote,
+        "xau_cny": xau_cny_quote,
+    }
+    active_quote = dict(quote_map[active])
+    meta = PLATFORM_META[active]
+
+    switched = False
+    if _platform_state["last_active"] is not None and _platform_state["last_active"] != active:
+        switched = True
+        log_entry = {
+            "time": datetime.now().strftime("%H:%M:%S"),
+            "from": _platform_state["last_active"],
+            "to": active,
+            "to_label": meta["label"],
+            "reason": reason,
+        }
+        _platform_state["logs"].insert(0, log_entry)
+        _platform_state["logs"] = _platform_state["logs"][:12]
+        print(f"[Platform] {log_entry['time']} 切换行情源: {log_entry['from']} -> {active} ({reason})")
+    _platform_state["last_active"] = active
+
+    sources_health = {
+        "au9999": {"label": PLATFORM_META["au9999"]["label"], "open": st["au_open"], "status": st["au_status"], "ok": True},
+        "czbank": {"label": PLATFORM_META["czbank"]["label"], "open": st["cz_open"], "status": st["cz_status"] if cz_quote else cz_health, "ok": cz_quote is not None},
+        "xau_cny": {"label": PLATFORM_META["xau_cny"]["label"], "open": st["xau_open"], "status": st["xau_status"], "ok": True},
+    }
+
+    return {
+        "preferred_source": preferred,
+        "active_source": active,
+        "source_label": meta["label"],
+        "short_badge": meta["short"],
+        "switch_reason": reason,
+        "switched_now": switched,
+        "active_quote": active_quote,
+        "sources_health": sources_health,
+        "switch_logs": list(_platform_state["logs"]),
     }
 
 
@@ -324,24 +497,70 @@ def get_market_data(force=False):
     try:
         m = fetch_sina_market()
     except Exception:
-        m = fetch_fallback_market()
+        # 优先沿用最近一次真实行情，避免短暂网络抖动时跳变成离线演示价（如 2668 / 621）
+        with _cache_lock:
+            prev_cached = _market_cache.get("data")
+        if prev_cached and prev_cached.get("live"):
+            m = {
+                "source": "网络短暂抖动 · 沿用最近真实行情",
+                "live": False,
+                "xau_usd": dict(prev_cached["xau_usd"]),
+                "au9999": dict(prev_cached["au9999"]),
+                "usd_cny": prev_cached["usd_cny"],
+            }
+        else:
+            m = fetch_fallback_market()
 
     xau_p = m["xau_usd"]["price"]
+    xau_prev = m["xau_usd"]["prev_close"]
     au_p = m["au9999"]["price"]
     fx = m["usd_cny"]
 
     # 国际金价折合人民币/克，计算内外盘溢价
     intl_cny_per_g = round(xau_p * fx / TROY_OUNCE_GRAMS, 2)
-    premium_cny = round(au_p - intl_cny_per_g, 2)
-    premium_pct = round(premium_cny / intl_cny_per_g * 100, 2) if intl_cny_per_g else 0.0
+    intl_cny_prev = round(xau_prev * fx / TROY_OUNCE_GRAMS, 2)
+    intl_cny_chg = round(intl_cny_per_g - intl_cny_prev, 2)
+    intl_cny_pct = round(intl_cny_chg / intl_cny_prev * 100, 2) if intl_cny_prev else 0.0
 
-    history = record_and_get_history(xau_p, au_p, fx)
-    triggered_alerts = evaluate_alerts(au_p, xau_p)
     st = get_market_status()
     m["au9999"]["market_open"] = st["au_open"]
     m["au9999"]["market_status"] = st["au_status"]
     m["xau_usd"]["market_open"] = st["xau_open"]
     m["xau_usd"]["market_status"] = st["xau_status"]
+
+    xau_cny_quote = {
+        "price": intl_cny_per_g,
+        "prev_close": intl_cny_prev,
+        "change": intl_cny_chg,
+        "change_pct": intl_cny_pct,
+        "high": round(m["xau_usd"]["high"] * fx / TROY_OUNCE_GRAMS, 2),
+        "low": round(m["xau_usd"]["low"] * fx / TROY_OUNCE_GRAMS, 2),
+        "market_open": st["xau_open"],
+        "market_status": st["xau_status"],
+    }
+
+    cz_quote, cz_health = fetch_czbank_market()
+    if cz_quote:
+        cz_quote["market_open"] = st["cz_open"]
+        cz_quote["market_status"] = st["cz_status"]
+
+    preferred = get_setting("preferred_source", "auto")
+    platform = select_active_source(preferred, m["au9999"], cz_quote, cz_health, xau_cny_quote, st)
+    active_cny_price = platform["active_quote"]["price"]
+
+    premium_cny = round(active_cny_price - intl_cny_per_g, 2)
+    premium_pct = round(premium_cny / intl_cny_per_g * 100, 2) if intl_cny_per_g else 0.0
+
+    if m["live"]:
+        history = record_and_get_history(xau_p, active_cny_price, fx)
+    else:
+        conn = get_db()
+        cur = conn.cursor()
+        cur.execute("SELECT ts, xau_usd, au9999_cny, usd_cny FROM price_history ORDER BY ts ASC")
+        history = [dict(r) for r in cur.fetchall()][-96:]
+        conn.close()
+    # 切源或离线时不做预警触发，避免误报
+    triggered_alerts = [] if (not m["live"] or platform["switched_now"]) else evaluate_alerts(active_cny_price, xau_p)
 
     result = {
         "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -351,6 +570,9 @@ def get_market_data(force=False):
         "live": m["live"],
         "xau_usd": m["xau_usd"],
         "au9999": m["au9999"],
+        "czbank": cz_quote,
+        "xau_cny": xau_cny_quote,
+        "platform": platform,
         "usd_cny": fx,
         "intl_cny_per_g": intl_cny_per_g,
         "premium_cny": premium_cny,
@@ -363,6 +585,141 @@ def get_market_data(force=False):
         _market_cache["ts"] = now
         _market_cache["data"] = result
     return result
+
+
+def _parse_sina_jsonp(raw_bytes):
+    text = raw_bytes.decode("utf-8", errors="ignore")
+    m = re.search(r"\((\[.*\])\)", text, re.S)
+    if not m:
+        raise RuntimeError("Sina JSONP parse failed")
+    return json.loads(m.group(1))
+
+
+def fetch_kline_data(symbol="AU9999", rng="30d"):
+    """
+    获取多周期历史曲线数据：
+    - symbol: AU9999 | XAUUSD | XAUCNY
+    - rng: 24h | 7d | 30d | 1y
+    """
+    symbol = (symbol or "AU9999").upper()
+    rng = (rng or "30d").lower()
+    if symbol not in ("AU9999", "XAUUSD", "XAUCNY"):
+        symbol = "AU9999"
+    if rng not in ("24h", "7d", "30d", "1y"):
+        rng = "30d"
+
+    market = get_market_data()
+    fx = market["usd_cny"]
+
+    # 24H 分时：直接返回本地实时采集序列
+    if rng == "24h":
+        pts = []
+        for r in market.get("history", []):
+            if symbol == "XAUUSD":
+                p = float(r["xau_usd"])
+            elif symbol == "XAUCNY":
+                p = round(float(r["xau_usd"]) * float(r["usd_cny"]) / TROY_OUNCE_GRAMS, 2)
+            else:
+                p = float(r["au9999_cny"])
+            dt = datetime.fromtimestamp(int(r["ts"]))
+            pts.append({"ts": int(r["ts"]), "label": dt.strftime("%H:%M"), "price": p})
+        vals = [x["price"] for x in pts] or [0]
+        return {
+            "symbol": symbol,
+            "range": rng,
+            "source_desc": "本地实时分时",
+            "points": pts,
+            "min": min(vals),
+            "max": max(vals),
+            "updated_at": market["updated_at"],
+        }
+
+    cache_key = (symbol, rng)
+    now = time.time()
+    with _cache_lock:
+        cached = _kline_cache.get(cache_key)
+        if cached and (now - cached["ts"]) < 600:
+            return cached["data"]
+
+    headers = {"Referer": "https://finance.sina.com.cn/"}
+    pts = []
+    source_desc = ""
+
+    if symbol == "AU9999" and rng == "7d":
+        url = "https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20t=/InnerFuturesNewService.getFewMinLine?symbol=AU0&type=60"
+        rows = _parse_sina_jsonp(http_get(url, headers=headers, timeout=6))
+        cutoff = datetime.now() - timedelta(days=9)
+        for r in rows:
+            d_str = r.get("d", "")
+            try:
+                dt = datetime.strptime(d_str, "%Y-%m-%d %H:%M:%S")
+            except Exception:
+                continue
+            if dt >= cutoff:
+                pts.append({
+                    "ts": int(dt.timestamp()),
+                    "label": dt.strftime("%m-%d %H:%M"),
+                    "price": round(float(r["c"]), 2),
+                    "high": round(float(r["h"]), 2),
+                    "low": round(float(r["l"]), 2),
+                })
+        pts = pts[-84:]
+        source_desc = "新浪沪金 60 分钟 K 线"
+    elif symbol == "AU9999":
+        url = "https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20t=/InnerFuturesNewService.getDailyKLine?symbol=AU0"
+        rows = _parse_sina_jsonp(http_get(url, headers=headers, timeout=6))
+        days = 30 if rng == "30d" else 365
+        cutoff = datetime.now() - timedelta(days=days + 3)
+        for r in rows:
+            d_str = r.get("d", "")
+            try:
+                dt = datetime.strptime(d_str, "%Y-%m-%d")
+            except Exception:
+                continue
+            if dt >= cutoff:
+                pts.append({
+                    "ts": int(dt.timestamp()),
+                    "label": dt.strftime("%Y-%m-%d") if rng == "1y" else dt.strftime("%m-%d"),
+                    "price": round(float(r["c"]), 2),
+                    "high": round(float(r["h"]), 2),
+                    "low": round(float(r["l"]), 2),
+                })
+        source_desc = "新浪沪金日 K 线"
+    else:
+        url = "https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20t=/GlobalFuturesService.getGlobalFuturesDailyKLine?symbol=XAU"
+        rows = _parse_sina_jsonp(http_get(url, headers=headers, timeout=6))
+        days = 7 if rng == "7d" else (30 if rng == "30d" else 365)
+        cutoff = datetime.now() - timedelta(days=days + 3)
+        mul = (fx / TROY_OUNCE_GRAMS) if symbol == "XAUCNY" else 1.0
+        for r in rows:
+            d_str = r.get("date", "")
+            try:
+                dt = datetime.strptime(d_str, "%Y-%m-%d")
+            except Exception:
+                continue
+            if dt >= cutoff:
+                pts.append({
+                    "ts": int(dt.timestamp()),
+                    "label": dt.strftime("%Y-%m-%d") if rng == "1y" else dt.strftime("%m-%d"),
+                    "price": round(float(r["close"]) * mul, 2),
+                    "high": round(float(r["high"]) * mul, 2),
+                    "low": round(float(r["low"]) * mul, 2),
+                })
+        source_desc = "国际现货金日 K 线（按当前汇率折合人民币）" if symbol == "XAUCNY" else "国际现货金 XAU/USD 日 K 线"
+
+    vals = [x["price"] for x in pts] or [0]
+    res = {
+        "symbol": symbol,
+        "range": rng,
+        "source_desc": source_desc,
+        "points": pts,
+        "min": min(vals),
+        "max": max(vals),
+        "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    with _cache_lock:
+        _kline_cache[cache_key] = {"ts": now, "data": res}
+    return res
 
 
 def classify_news_impact(text):
@@ -606,7 +963,22 @@ class GoldAppHandler(SimpleHTTPRequestHandler):
 
         if path == "/api/portfolio":
             market = get_market_data()
-            self.send_json(compute_portfolio(market["au9999"]["price"]))
+            active_price = market.get("platform", {}).get("active_quote", {}).get("price", market["au9999"]["price"])
+            self.send_json(compute_portfolio(active_price))
+            return
+
+        if path == "/api/platform":
+            market = get_market_data()
+            self.send_json(market.get("platform", {}))
+            return
+
+        if path == "/api/kline":
+            symbol = query.get("symbol", ["AU9999"])[0]
+            rng = query.get("range", ["30d"])[0]
+            try:
+                self.send_json(fetch_kline_data(symbol=symbol, rng=rng))
+            except Exception as e:
+                self.send_json({"error": f"获取历史曲线失败: {e}"}, status=502)
             return
 
         if path == "/api/alerts":
@@ -704,6 +1076,22 @@ class GoldAppHandler(SimpleHTTPRequestHandler):
                 alert_id = cur.lastrowid
                 conn.close()
                 self.send_json({"id": alert_id, "ok": True}, status=201)
+            except Exception as e:
+                self.send_json({"error": str(e)}, status=400)
+            return
+
+        if path == "/api/platform":
+            try:
+                body = self.read_json_body()
+                pref = (body.get("preferred_source") or "auto").strip()
+                if pref not in ("auto", "au9999", "czbank", "xau_cny"):
+                    self.send_json({"error": "无效的平台选项"}, status=400)
+                    return
+                set_setting("preferred_source", pref)
+                with _cache_lock:
+                    _market_cache["ts"] = 0.0
+                market = get_market_data(force=True)
+                self.send_json({"ok": True, "platform": market["platform"], "market": market})
             except Exception as e:
                 self.send_json({"error": str(e)}, status=400)
             return

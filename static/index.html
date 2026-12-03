@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AurumPulse · 本地黄金投资信息终端</title>
-  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/styles.css?v=3" />
 </head>
 <body>
   <div class="app-shell">
@@ -44,7 +44,7 @@
     <section class="ticker-grid" aria-label="核心黄金行情">
       <article class="card ticker-card">
         <div class="card-head">
-          <span class="ticker-label">国内基准金价 · AU9999</span>
+          <span class="ticker-label" id="auPlatformTitle">国内基准金价 · AU9999</span>
           <div class="badge-group">
             <span class="status-tag" id="auMarketStatus">--</span>
             <span class="badge">人民币 / 克</span>
@@ -54,6 +54,15 @@
         <div class="ticker-meta">
           <span class="delta num" id="auDelta">--</span>
           <span class="range num" id="auRange">高 -- / 低 --</span>
+        </div>
+        <div class="platform-bar">
+          <div class="platform-switcher" role="group" aria-label="国内行情平台切换">
+            <button class="plat-btn active" data-platform="auto" title="开盘看上金所，休市自动切浙商积存金">智能自动</button>
+            <button class="plat-btn" data-platform="au9999" title="常驻上金所 AU9999">AU9999</button>
+            <button class="plat-btn" data-platform="czbank" title="常驻浙商银行积存金（工作日24h）">浙商积存</button>
+            <button class="plat-btn" data-platform="xau_cny" title="常驻国际现货折合人民币">国际折合</button>
+          </div>
+          <span class="platform-reason" id="platformReason">正在识别交易时段...</span>
         </div>
       </article>
 
@@ -91,18 +100,27 @@
       <div class="col-main">
         <!-- 走势图 -->
         <section class="card">
-          <div class="section-head">
+          <div class="section-head chart-head">
             <div>
-              <h2>实时走势图</h2>
+              <h2>历史与实时走势图</h2>
               <p class="section-sub" id="chartSourceText">数据源加载中...</p>
             </div>
-            <div class="segmented" role="tablist">
-              <button class="seg-btn active" data-chart-symbol="AU9999">国内 AU9999 (元/克)</button>
-              <button class="seg-btn" data-chart-symbol="XAUUSD">国际 XAU/USD (美元/盎司)</button>
+            <div class="chart-controls">
+              <div class="segmented" role="tablist" aria-label="时间周期">
+                <button class="seg-btn" data-chart-range="24h">24H</button>
+                <button class="seg-btn" data-chart-range="7d">7天</button>
+                <button class="seg-btn active" data-chart-range="30d">30天</button>
+                <button class="seg-btn" data-chart-range="1y">1年</button>
+              </div>
+              <div class="segmented" role="tablist" aria-label="走势品种">
+                <button class="seg-btn active" data-chart-symbol="AU9999">国内 (元/克)</button>
+                <button class="seg-btn" data-chart-symbol="XAUCNY">国际折合 (元/克)</button>
+                <button class="seg-btn" data-chart-symbol="XAUUSD">XAU/USD</button>
+              </div>
             </div>
           </div>
           <div class="chart-wrap">
-            <canvas id="priceChart" height="240"></canvas>
+            <canvas id="priceChart" height="260"></canvas>
           </div>
         </section>
 
@@ -143,19 +161,52 @@
             </div>
           </div>
 
-          <!-- 记一笔表单 -->
-          <form id="txForm" class="inline-form">
-            <select name="type" aria-label="交易方向">
-              <option value="buy">买入</option>
-              <option value="sell">卖出</option>
-            </select>
-            <input type="text" name="asset" placeholder="备注品种（如 积存金/ETF）" value="积存金" />
-            <input type="number" name="grams" step="0.0001" min="0.0001" placeholder="克重 (g)" required />
-            <input type="number" name="price_cny" step="0.01" min="0.01" placeholder="单价 (元/克)" required />
-            <input type="number" name="fee_cny" step="0.01" min="0" placeholder="手续费 (元)" value="0" />
-            <input type="date" name="trade_date" aria-label="交易日期" required />
-            <input type="text" name="note" placeholder="备注（可选）" />
-            <button type="submit" class="btn btn-primary">记一笔</button>
+          <!-- 记一笔表单（两行分组 + 标签 + 实时金额预览） -->
+          <form id="txForm" class="tx-form">
+            <input type="hidden" name="type" id="txTypeInput" value="buy" />
+            <div class="tx-row tx-row-1">
+              <div class="tx-field">
+                <span class="tx-label">方向</span>
+                <div class="tx-dir-switch" role="group" aria-label="交易方向">
+                  <button type="button" class="tx-dir-btn active buy" data-tx-dir="buy">买入</button>
+                  <button type="button" class="tx-dir-btn sell" data-tx-dir="sell">卖出</button>
+                </div>
+              </div>
+              <label class="tx-field">
+                <span class="tx-label">克重 (g)</span>
+                <input type="number" name="grams" id="txGramsInput" step="0.0001" min="0.0001" placeholder="如 1.0000" required />
+              </label>
+              <label class="tx-field">
+                <span class="tx-label-row">
+                  <span class="tx-label">成交单价 (元/克)</span>
+                  <button type="button" class="link-mini" id="fillCurrentPriceBtn" title="填入当前实时金价">填现价</button>
+                </span>
+                <input type="number" name="price_cny" id="txPriceInput" step="0.01" min="0.01" placeholder="如 780.00" required />
+              </label>
+              <label class="tx-field">
+                <span class="tx-label">交易日期</span>
+                <input type="date" name="trade_date" aria-label="交易日期" required />
+              </label>
+            </div>
+
+            <div class="tx-row tx-row-2">
+              <label class="tx-field">
+                <span class="tx-label">品种</span>
+                <input type="text" name="asset" placeholder="积存金 / ETF" value="积存金" />
+              </label>
+              <label class="tx-field">
+                <span class="tx-label">手续费 (元)</span>
+                <input type="number" name="fee_cny" id="txFeeInput" step="0.01" min="0" placeholder="0.00" value="0" />
+              </label>
+              <label class="tx-field">
+                <span class="tx-label">备注 (可选)</span>
+                <input type="text" name="note" placeholder="如 分批加仓、回调补仓" />
+              </label>
+              <div class="tx-submit-cell">
+                <span class="tx-total-preview num" id="txTotalPreview">本笔金额 ¥0.00</span>
+                <button type="submit" class="btn btn-primary tx-submit-btn">记一笔</button>
+              </div>
+            </div>
           </form>
 
           <!-- 交易明细表 -->
@@ -281,7 +332,7 @@
     <div class="float-drag" id="floatDragHandle" title="按住拖动到任意位置">⋮⋮</div>
     <div class="float-items">
       <div class="float-item">
-        <span class="float-label">AU9999</span>
+        <span class="float-label" id="fltAuLabel">AU9999</span>
         <strong class="float-val num" id="fltAuPrice">--</strong>
         <span class="float-pct num" id="fltAuPct">--</span>
       </div>
@@ -304,6 +355,6 @@
     </div>
   </div>
 
-  <script src="/app.js"></script>
+  <script src="/app.js?v=3"></script>
 </body>
 </html>

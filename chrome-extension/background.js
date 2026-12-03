@@ -103,11 +103,13 @@ async function fetchFromLocalServer() {
     if (!mRes.ok) throw new Error("local market failed");
     const market = await mRes.json();
     const portfolio = pRes.ok ? await pRes.json() : null;
+    const activeAu = (market.platform && market.platform.active_quote) || market.au9999;
     return {
       source: "local",
       updatedAt: market.updated_at,
       uiState: market.ui_state || null,
-      au9999: market.au9999,
+      platform: market.platform || null,
+      au9999: activeAu,
       xau_usd: market.xau_usd,
       pnl: portfolio ? portfolio.summary.unrealized_pnl_cny : null,
       pnlPct: portfolio ? portfolio.summary.unrealized_pnl_pct : null,

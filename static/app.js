@@ -7,6 +7,8 @@
     alerts: [],
     news: [],
     chartSymbol: "AU9999",
+    chartRange: localStorage.getItem("aurum_chart_range") || "30d",
+    klineData: null,
     newsCategory: "all",
     newsKeyword: "",
     themeMode: localStorage.getItem("aurum_theme_mode") || "system",
@@ -96,10 +98,22 @@
       : `离线参考模式 · ${m.updated_at.slice(11)}`;
     $("chartSourceText").textContent = `${m.source} · 每 15 秒自动刷新`;
 
-    // AU9999
-    const au = m.au9999;
+    // 国内主卡片（支持自动/手动常驻平台）
+    const plat = m.platform || {};
+    const au = plat.active_quote || m.au9999;
     const auUp = au.change >= 0;
     const auOpen = au.market_open !== false;
+    if ($("auPlatformTitle")) {
+      $("auPlatformTitle").textContent = `国内实时金价 · ${plat.source_label || "AU9999"}`;
+    }
+    if ($("platformReason")) {
+      $("platformReason").textContent = plat.switch_reason || "";
+    }
+    if (plat.preferred_source) {
+      document.querySelectorAll(".plat-btn").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.platform === plat.preferred_source);
+      });
+    }
     $("auPrice").textContent = `¥${fmtNum(au.price, 2)}`;
     $("auPrice").className = `ticker-price num ${!auOpen ? "closed-num" : auUp ? "up" : "down"}`;
     $("auDelta").textContent = `${signStr(au.change, 2)} (${signStr(au.change_pct, 2)}%)`;
@@ -166,15 +180,45 @@
     loadAlerts();
   }
 
-  // ========== 高清 Canvas 走势图 ==========
+  // ========== 高清 Canvas 多周期走势图 ==========
+  async function loadKline() {
+    try {
+      const data = await api(`/api/kline?symbol=${encodeURIComponent(state.chartSymbol)}&range=${encodeURIComponent(state.chartRange)}`);
+      state.klineData = data;
+      if ($("chartSourceText") && data.source_desc) {
+        const rngMap = { "24h": "24H 分时", "7d": "近 7 天", "30d": "近 30 天", "1y": "近 1 年" };
+        $("chartSourceText").textContent = `${data.source_desc} · ${rngMap[data.range] || data.range}（区间低 ${fmtNum(data.min, 2)} / 高 ${fmtNum(data.max, 2)}）`;
+      }
+      drawChart();
+    } catch (_) {
+      drawChart();
+    }
+  }
+
   function drawChart() {
     const canvas = $("priceChart");
-    if (!canvas || !state.market || !state.market.history.length) return;
+    if (!canvas) return;
+
+    let pts = [];
+    if (state.klineData && state.klineData.points && state.klineData.points.length) {
+      pts = state.klineData.points;
+    } else if (state.market && state.market.history && state.market.history.length) {
+      const key = state.chartSymbol === "XAUUSD" ? "xau_usd" : "au9999_cny";
+      pts = state.market.history.map((p) => {
+        const d = new Date(p.ts * 1000);
+        return {
+          ts: p.ts,
+          label: `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`,
+          price: Number(p[key]),
+        };
+      });
+    }
+    if (!pts.length) return;
 
     const dpr = window.devicePixelRatio || 1;
     const rect = canvas.getBoundingClientRect();
     const w = Math.max(rect.width, 300);
-    const h = Math.max(rect.height, 220);
+    const h = Math.max(rect.height, 240);
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
 
@@ -187,19 +231,40 @@
     const borderColor = cs.getPropertyValue("--border").trim();
     const mutedColor = cs.getPropertyValue("--text-muted").trim();
 
-    const key = state.chartSymbol === "AU9999" ? "au9999_cny" : "xau_usd";
-    const pts = state.market.history;
-    const vals = pts.map((p) => Number(p[key]));
-    const minVal = Math.min(...vals);
-    const maxVal = Math.max(...vals);
-    const padVal = Math.max((maxVal - minVal) * 0.15, 0.5);
+    const vals = pts.map((p) => Number(p.price));
+    let minVal = Math.min(...vals);
+    let maxVal = Math.max(...vals);
+
+    // 收集辅助线（持仓均价线 + 启用中的预警线）
+    const guides = [];
+    const isCnyChart = state.chartSymbol === "AU9999" || state.chartSymbol === "XAUCNY";
+    const avgCost = state.portfolio && state.portfolio.summary ? Number(state.portfolio.summary.avg_cost_cny || 0) : 0;
+    if (isCnyChart && avgCost > 0) {
+      guides.push({ val: avgCost, label: `成本 ¥${fmtNum(avgCost, 2)}`, color: "#f59e0b" });
+    }
+    const alertSym = isCnyChart ? "AU9999" : "XAUUSD";
+    (state.alerts || []).forEach((a) => {
+      if (a.enabled && a.symbol === alertSym) {
+        const tp = Number(a.target_price);
+        if (tp >= minVal * 0.9 && tp <= maxVal * 1.1) {
+          guides.push({ val: tp, label: `预警 ${fmtNum(tp, 2)}`, color: "#8b5cf6" });
+        }
+      }
+    });
+
+    guides.forEach((g) => {
+      if (g.val < minVal) minVal = g.val;
+      if (g.val > maxVal) maxVal = g.val;
+    });
+
+    const padVal = Math.max((maxVal - minVal) * 0.14, 0.5);
     const lo = minVal - padVal;
     const hi = maxVal + padVal;
 
     const isUp = vals[vals.length - 1] >= vals[0];
     const lineColor = isUp ? upColor : downColor;
 
-    const pad = { top: 18, right: 64, bottom: 26, left: 12 };
+    const pad = { top: 20, right: 68, bottom: 26, left: 12 };
     const plotW = w - pad.left - pad.right;
     const plotH = h - pad.top - pad.bottom;
 
@@ -227,8 +292,8 @@
     // 折线与面积渐变
     const coords = pts.map((p, idx) => {
       const x = pad.left + (plotW * idx) / Math.max(pts.length - 1, 1);
-      const y = pad.top + ((hi - Number(p[key])) / (hi - lo)) * plotH;
-      return { x, y, ts: p.ts };
+      const y = pad.top + ((hi - Number(p.price)) / (hi - lo)) * plotH;
+      return { x, y, ts: p.ts, label: p.label, price: Number(p.price) };
     });
 
     const grad = ctx.createLinearGradient(0, pad.top, 0, pad.top + plotH);
@@ -249,6 +314,42 @@
     ctx.lineWidth = 2;
     ctx.stroke();
 
+    // 绘制成本线与预警线
+    guides.forEach((g) => {
+      const gy = pad.top + ((hi - g.val) / (hi - lo)) * plotH;
+      if (gy < pad.top || gy > pad.top + plotH) return;
+      ctx.save();
+      ctx.strokeStyle = g.color;
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(pad.left, gy);
+      ctx.lineTo(pad.left + plotW, gy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = g.color;
+      ctx.font = "11px -apple-system, sans-serif";
+      ctx.textAlign = "left";
+      ctx.fillText(g.label, pad.left + 4, gy - 4);
+      ctx.restore();
+    });
+
+    // 标注区间最高/最低点
+    let maxIdx = 0;
+    let minIdx = 0;
+    for (let i = 1; i < coords.length; i++) {
+      if (coords[i].price > coords[maxIdx].price) maxIdx = i;
+      if (coords[i].price < coords[minIdx].price) minIdx = i;
+    }
+    if (coords.length > 2) {
+      ctx.font = "10px -apple-system, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillStyle = upColor;
+      ctx.fillText(`高 ${fmtNum(coords[maxIdx].price, 2)}`, Math.min(Math.max(coords[maxIdx].x, 36), pad.left + plotW - 36), Math.max(coords[maxIdx].y - 6, 12));
+      ctx.fillStyle = downColor;
+      ctx.fillText(`低 ${fmtNum(coords[minIdx].price, 2)}`, Math.min(Math.max(coords[minIdx].x, 36), pad.left + plotW - 36), Math.min(coords[minIdx].y + 13, pad.top + plotH - 2));
+    }
+
     // 最新点高亮
     const last = coords[coords.length - 1];
     ctx.beginPath();
@@ -258,12 +359,12 @@
 
     // 底部时间标签
     ctx.fillStyle = mutedColor;
+    ctx.font = "11px -apple-system, sans-serif";
     ctx.textAlign = "center";
     const labelCount = Math.min(5, coords.length);
     for (let i = 0; i < labelCount; i++) {
       const idx = Math.round((i * (coords.length - 1)) / Math.max(labelCount - 1, 1));
-      const d = new Date(coords[idx].ts * 1000);
-      const label = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+      const label = coords[idx].label || "";
       ctx.fillText(label, coords[idx].x, h - 6);
     }
   }
@@ -498,19 +599,84 @@
       $("notifyPermBtn").textContent = perm === "granted" ? "通知已开启" : "通知未授权";
     });
 
+    // 平台自动/手动常驻切换
+    document.querySelectorAll(".plat-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const pref = btn.dataset.platform;
+        document.querySelectorAll(".plat-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        try {
+          const res = await api("/api/platform", {
+            method: "POST",
+            body: JSON.stringify({ preferred_source: pref }),
+          });
+          if (res.market) renderMarket(res.market);
+          await loadPortfolio();
+          if (state.chartRange === "24h") loadKline();
+        } catch (err) {
+          alert(err.message);
+        }
+      });
+    });
+
+    // 走势图周期切换
+    document.querySelectorAll("[data-chart-range]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.chartRange === state.chartRange);
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("[data-chart-range]").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        state.chartRange = btn.dataset.chartRange;
+        localStorage.setItem("aurum_chart_range", state.chartRange);
+        loadKline();
+      });
+    });
+
     // 走势图切换
     document.querySelectorAll("[data-chart-symbol]").forEach((btn) => {
       btn.addEventListener("click", () => {
         document.querySelectorAll("[data-chart-symbol]").forEach((b) => b.classList.remove("active"));
         btn.classList.add("active");
         state.chartSymbol = btn.dataset.chartSymbol;
-        drawChart();
+        loadKline();
       });
     });
 
-    // 持仓表单默认今天日期
+    // 持仓表单默认今天日期 + 方向切换 + 填现价 + 实时金额预览
     const dateInput = document.querySelector('#txForm input[name="trade_date"]');
     dateInput.value = new Date().toISOString().slice(0, 10);
+
+    function updateTxTotalPreview() {
+      const el = $("txTotalPreview");
+      if (!el) return;
+      const g = parseFloat($("txGramsInput")?.value || "0") || 0;
+      const p = parseFloat($("txPriceInput")?.value || "0") || 0;
+      const f = parseFloat($("txFeeInput")?.value || "0") || 0;
+      const dir = $("txTypeInput")?.value || "buy";
+      const total = g > 0 && p > 0 ? (dir === "buy" ? g * p + f : Math.max(0, g * p - f)) : 0;
+      el.textContent = `本笔金额 ¥${fmtNum(total, 2)}`;
+    }
+
+    document.querySelectorAll(".tx-dir-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tx-dir-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        if ($("txTypeInput")) $("txTypeInput").value = btn.dataset.txDir;
+        updateTxTotalPreview();
+      });
+    });
+
+    if ($("fillCurrentPriceBtn")) {
+      $("fillCurrentPriceBtn").addEventListener("click", () => {
+        const px = state.market?.platform?.active_quote?.price || state.market?.au9999?.price;
+        if (px && $("txPriceInput")) {
+          $("txPriceInput").value = Number(px).toFixed(2);
+          updateTxTotalPreview();
+        }
+      });
+    }
+
+    ["txGramsInput", "txPriceInput", "txFeeInput"].forEach((id) => {
+      if ($(id)) $(id).addEventListener("input", updateTxTotalPreview);
+    });
 
     $("txForm").addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -522,6 +688,7 @@
         });
         e.target.querySelector('input[name="grams"]').value = "";
         e.target.querySelector('input[name="note"]').value = "";
+        updateTxTotalPreview();
         await loadPortfolio();
       } catch (err) {
         alert(err.message);
@@ -608,11 +775,15 @@
   function updateFloatingBar() {
     const m = state.market;
     if (!m) return;
-    const au = m.au9999;
+    const plat = m.platform || {};
+    const au = plat.active_quote || m.au9999;
     const xau = m.xau_usd;
     const auUp = au.change >= 0;
     const auOpen = au.market_open !== false;
     const auCls = !auOpen ? "closed-num" : auUp ? "up" : "down";
+    if ($("fltAuLabel")) {
+      $("fltAuLabel").textContent = plat.active_source === "czbank" ? "浙商" : plat.active_source === "xau_cny" ? "折合" : "AU9999";
+    }
     const xauUp = xau.change >= 0;
 
     $("fltAuPrice").textContent = `¥${fmtNum(au.price, 2)}`;
@@ -834,6 +1005,7 @@
   initFloatingBar();
   bindEvents();
   refreshAll(false);
+  loadKline();
 
   // 自动定时刷新：行情/持仓 15 秒，资讯 60 秒
   setInterval(async () => {
