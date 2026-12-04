@@ -986,3 +986,81 @@ input:focus, select:focus {
     justify-content: space-between;
   }
 }
+
+
+/* ===== 顶栏精简图标按钮 & 版本号 ===== */
+.topbar-icon-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.icon-btn {
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+.icon-btn:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+  background: var(--surface);
+}
+.icon-btn.is-active {
+  color: var(--gold);
+  border-color: color-mix(in srgb, var(--gold) 45%, var(--border));
+  background: var(--gold-soft);
+}
+.icon-btn.spinning svg {
+  animation: aurum-spin 0.6s ease;
+}
+@keyframes aurum-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.version-link {
+  position: relative;
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: color 0.15s ease;
+}
+.version-link:hover {
+  color: var(--text);
+}
+.version-link:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.version-link .update-dot {
+  display: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--down);
+  box-shadow: 0 0 6px var(--down);
+}
+.version-link.has-update .update-dot {
+  display: inline-block;
+}
+
+.brand-title-row {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+}

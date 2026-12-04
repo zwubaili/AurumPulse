@@ -19,17 +19,40 @@
   // ========== 主题管理（深色 / 浅色 / 跟随系统） ==========
   const mediaDark = window.matchMedia("(prefers-color-scheme: dark)");
 
+  const THEME_ICONS = {
+    dark: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`,
+    light: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>`,
+    system: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none"/></svg>`,
+  };
+  const THEME_LABELS = { dark: "深色模式", light: "浅色模式", system: "跟随系统" };
+
   function applyTheme(mode) {
     state.themeMode = mode;
     localStorage.setItem("aurum_theme_mode", mode);
     const resolved = mode === "system" ? (mediaDark.matches ? "dark" : "light") : mode;
     document.documentElement.setAttribute("data-theme", resolved);
 
-    document.querySelectorAll(".theme-btn").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.themeMode === mode);
-    });
+    const themeBtn = $("themeToggleBtn");
+    if (themeBtn) {
+      themeBtn.innerHTML = THEME_ICONS[mode] || THEME_ICONS.dark;
+      themeBtn.title = `当前：${THEME_LABELS[mode] || "深色模式"}（点击切换）`;
+    }
 
     if (state.market) drawChart();
+  }
+
+  function updateNotifyIcon() {
+    const btn = $("notifyPermBtn");
+    if (!btn) return;
+    const granted = "Notification" in window && Notification.permission === "granted";
+    btn.classList.toggle("is-active", granted);
+    if (granted) {
+      btn.title = "桌面通知已开启";
+      btn.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>`;
+    } else {
+      btn.title = "桌面通知未开启，点击开启";
+      btn.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.73 21a2 2 0 0 1-3.46 0"/><path d="M18.63 13A17.89 17.89 0 0 1 18 8"/><path d="M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14"/><path d="M18 8a6 6 0 0 0-9.33-5"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`;
+    }
   }
 
   mediaDark.addEventListener("change", () => {
@@ -150,9 +173,9 @@
     }
 
     drawChart();
-    if (m.app_version && $("updateBtn") && $("updateBtn").textContent === "检查更新") {
-      $("updateBtn").textContent = `检查更新 ${m.app_version}`;
-      $("updateBtn").dataset.defaultText = `检查更新 ${m.app_version}`;
+    if (m.app_version && $("updateBtnText") && !$("updateBtn")?.disabled) {
+      $("updateBtnText").textContent = m.app_version;
+      $("updateBtn").dataset.defaultText = m.app_version;
     }
     if (m.ui_state) syncFloatFromServer(m.ui_state);
     updateFloatingBar();
@@ -163,7 +186,7 @@
     if (!list.length) return;
     const msgs = list.map((a) => {
       const dir = a.condition === "above" ? "突破" : "跌破";
-      const sym = a.symbol === "AU9999" ? "国内 AU9999" : "国际 XAU/USD";
+      const sym = a.symbol === "AU9999" ? (state.market?.platform?.source_label || "国内金价") : "国际 XAU/USD";
       return `${sym} 已${dir}目标价 ${a.target_price}（现价 ${a.current_price}）${a.note ? " · " + a.note : ""}`;
     });
 
@@ -445,13 +468,14 @@
     }
     list.innerHTML = alerts
       .map((a) => {
-        const sym = a.symbol === "AU9999" ? "国内 AU9999" : "国际 XAU/USD";
+        const sym = a.symbol === "AU9999" ? "国内金价" : "国际 XAU/USD";
         const cond = a.condition === "above" ? "突破 ≥" : "跌破 ≤";
         const cls = `alert-item ${a.triggered_at ? "triggered" : ""} ${a.enabled ? "" : "disabled"}`;
+        const srcLabel = state.market?.platform?.source_label;
         const statusText = a.triggered_at
           ? `已于 ${a.triggered_at.slice(11)} 触发`
           : a.enabled
-          ? "监控中"
+          ? (a.symbol === "AU9999" && srcLabel ? `监控中 · 跟随${srcLabel}` : "监控中")
           : "已暂停";
         return `<li class="${cls}">
           <div>
@@ -545,58 +569,69 @@
 
   // ========== 事件绑定 ==========
   function bindEvents() {
-    // 主题按钮
-    document.querySelectorAll(".theme-btn").forEach((btn) => {
-      btn.addEventListener("click", () => applyTheme(btn.dataset.themeMode));
+    // 主题循环切换图标（自动 -> 浅色 -> 深色）
+    $("themeToggleBtn")?.addEventListener("click", () => {
+      const order = ["system", "light", "dark"];
+      const next = order[(order.indexOf(state.themeMode) + 1) % order.length];
+      applyTheme(next);
     });
 
-    // 刷新按钮
-    $("refreshAllBtn").addEventListener("click", () => refreshAll(true));
+    // 刷新图标按钮
+    $("refreshAllBtn")?.addEventListener("click", () => {
+      const btn = $("refreshAllBtn");
+      btn.classList.remove("spinning");
+      void btn.offsetWidth;
+      btn.classList.add("spinning");
+      setTimeout(() => btn.classList.remove("spinning"), 650);
+      refreshAll(true);
+    });
 
-    // 检查更新（与插件完全相同的逻辑：带版本号、不跳转、无更新弹窗提示、有更新直接后台自动更新）
-    $("updateBtn").addEventListener("click", async () => {
+    // 检查更新（极简纯文字版本号，有新版时亮绿点）
+    $("updateBtn")?.addEventListener("click", async () => {
       const btn = $("updateBtn");
-      const defaultText = btn.dataset.defaultText || "检查更新";
+      const textEl = $("updateBtnText");
+      const defaultText = btn.dataset.defaultText || textEl.textContent || "v1.4.0";
       btn.disabled = true;
-      btn.textContent = "检查中...";
+      textEl.textContent = "检查中...";
       try {
         const info = await api("/api/update/check");
-        const verText = `检查更新 ${info.current_version}`;
+        const verText = info.current_version || defaultText;
         btn.dataset.defaultText = verText;
         if (!info.has_update) {
-          btn.textContent = "当前已是最新版";
-          alert(`当前已是最新版（${info.current_version}）`);
-          setTimeout(() => {
-            btn.textContent = verText;
-          }, 2000);
+          btn.classList.remove("has-update");
+          textEl.textContent = verText;
+          alert(`当前已是最新版（${verText}）`);
           return;
         }
-        btn.textContent = `正在后台更新 ${info.latest_version}...`;
-        btn.className = "btn btn-primary";
+        btn.classList.add("has-update");
+        textEl.textContent = `更新 ${info.latest_version}...`;
         const res = await api("/api/update/apply", { method: "POST", body: JSON.stringify({}) });
-        btn.textContent = `已更新至 ${info.latest_version}`;
-        btn.className = "btn btn-ghost";
+        textEl.textContent = info.latest_version || verText;
+        btn.classList.remove("has-update");
         alert(`${res.message}\n\n服务正在后台自动重启，页面即将刷新；如 Chrome 插件有更新，请到扩展管理页点一下刷新 ↻。`);
         if (res.updated) {
           setTimeout(() => location.reload(), 2000);
         }
       } catch (err) {
         alert(err.message);
-        btn.textContent = defaultText;
-        btn.className = "btn btn-ghost";
+        textEl.textContent = defaultText;
       } finally {
         btn.disabled = false;
       }
     });
 
-    // 通知权限
-    $("notifyPermBtn").addEventListener("click", async () => {
+    // 通知权限（亮色铃铛=已开启，灰色斜线铃铛=未开启）
+    $("notifyPermBtn")?.addEventListener("click", async () => {
       if (!("Notification" in window)) {
         alert("当前浏览器不支持桌面通知");
         return;
       }
-      const perm = await Notification.requestPermission();
-      $("notifyPermBtn").textContent = perm === "granted" ? "通知已开启" : "通知未授权";
+      if (Notification.permission === "granted") {
+        alert("桌面通知已开启，价格预警命中时会自动弹窗提醒。");
+        return;
+      }
+      await Notification.requestPermission();
+      updateNotifyIcon();
     });
 
     // 平台自动/手动常驻切换
@@ -986,26 +1021,53 @@
     });
 
     // 与插件完全一致：开启时自动重置位置并置顶，关闭时隐藏
-    toggleBtn.addEventListener("click", () => {
-      const willShow = bar.classList.contains("hidden");
-      bar.classList.toggle("hidden", !willShow);
-      if (willShow) {
-        applyFloatPos(bar, null);
-        pushUiState({ float_enabled: true, pos: null });
-      } else {
-        pushUiState({ float_enabled: false });
-      }
-    });
+    if (toggleBtn) {
+      toggleBtn.addEventListener("click", () => {
+        const willShow = bar.classList.contains("hidden");
+        bar.classList.toggle("hidden", !willShow);
+        if (willShow) {
+          applyFloatPos(bar, null);
+          pushUiState({ float_enabled: true, pos: null });
+        } else {
+          pushUiState({ float_enabled: false });
+        }
+      });
+    }
 
     $("floatPipBtn").addEventListener("click", openPipMiniBar);
   }
 
+  // 静默检查 GitHub 新版本（打开页面延迟 3 秒执行，不打扰首屏加载）
+  async function checkUpdateSilently() {
+    const btn = $("updateBtn");
+    const textEl = $("updateBtnText");
+    if (!btn || !textEl) return;
+    try {
+      const info = await api("/api/update/check");
+      if (info.current_version) {
+        textEl.textContent = info.current_version;
+        btn.dataset.defaultText = info.current_version;
+      }
+      if (info.has_update) {
+        btn.classList.add("has-update");
+        btn.title = `发现新版本 ${info.latest_version}，点击一键更新`;
+      } else {
+        btn.classList.remove("has-update");
+        btn.title = `当前已是最新版（${info.current_version || ""}），点击重新检查`;
+      }
+    } catch (_) {
+      // 离线或 GitHub 限流时静默忽略
+    }
+  }
+
   // ========== 初始化 ==========
   applyTheme(state.themeMode);
+  updateNotifyIcon();
   initFloatingBar();
   bindEvents();
   refreshAll(false);
   loadKline();
+  setTimeout(checkUpdateSilently, 3000);
 
   // 自动定时刷新：行情/持仓 15 秒，资讯 60 秒
   setInterval(async () => {
