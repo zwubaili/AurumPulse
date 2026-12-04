@@ -1060,16 +1060,163 @@
     }
   }
 
+  // ========== 黄金宏观波动节点（顶部单行事件带 + 弹窗） ==========
+  let macroData = null;
+
+  function notifyMacroIfNeeded(events) {
+    if (!("Notification" in window) || Notification.permission !== "granted") return;
+    let notified = {};
+    try {
+      notified = JSON.parse(localStorage.getItem("aurum_macro_notified") || "{}");
+    } catch (_) {}
+    let changed = false;
+    events.forEach((ev) => {
+      if (ev.diff_sec > 0 && ev.diff_sec <= 3600 && !notified[ev.key]) {
+        new Notification(`AurumPulse 宏观波动提醒：${ev.title}`, {
+          body: `${ev.countdown}（${ev.event_time}）\n${ev.impact}`,
+        });
+        notified[ev.key] = Date.now();
+        changed = true;
+      }
+    });
+    if (changed) {
+      localStorage.setItem("aurum_macro_notified", JSON.stringify(notified));
+    }
+  }
+
+  function renderMacroRibbon(data) {
+    const ribbon = $("macroRibbon");
+    const track = $("macroRibbonTrack");
+    if (!ribbon || !track || !data) return;
+
+    const list = data.upcoming_events || [];
+    const hasUrgent = list.some((e) => e.is_urgent);
+    ribbon.classList.toggle("has-urgent", hasUrgent);
+
+    if (!list.length) {
+      track.classList.remove("scrolling");
+      track.innerHTML = `<span class="macro-empty">近期暂无高影响宏观波动节点</span>`;
+      return;
+    }
+
+    const chipsHtml = list
+      .map(
+        (ev) =>
+          `<span class="macro-chip num ${ev.is_urgent ? "urgent" : ""}">${escapeHtml(ev.short_display)}</span>`
+      )
+      .join(`<span class="macro-chip-sep">·</span>`);
+
+    // 所有即将到来的核心节点无缝循环滚动，悬停自动暂停
+    track.innerHTML = `${chipsHtml}<span class="macro-chip-sep">·</span>${chipsHtml}`;
+    track.classList.add("scrolling");
+  }
+
+  function renderMacroModal(data) {
+    const list = $("macroEventList");
+    if (!list || !data) return;
+    const items = data.upcoming_events || [];
+    if (!items.length) {
+      list.innerHTML = `<li class="empty-cell">未来 30 天暂无关键宏观节点</li>`;
+      return;
+    }
+    const srcMap = { official: "官方日程", feed: "日历同步", custom: "自定义" };
+    list.innerHTML = items
+      .map((ev) => {
+        const delBtn =
+          ev.source === "custom" && ev.id
+            ? `<button class="link-danger" data-del-macro="${ev.id}" style="margin-left:8px;">删除</button>`
+            : "";
+        return `<li class="macro-event-item ${ev.is_urgent ? "urgent" : ""}">
+          <div>
+            <div class="macro-event-title">
+              <span>${escapeHtml(ev.title)}</span>
+              <span class="macro-src-tag">${srcMap[ev.source] || "官方日程"}</span>
+              ${delBtn}
+            </div>
+            <div class="macro-event-impact">${escapeHtml(ev.impact || "")}</div>
+          </div>
+          <div class="macro-event-right num">
+            <div class="macro-event-cd">${escapeHtml(ev.countdown)}</div>
+            <div class="macro-event-time">${ev.date_md} ${ev.weekday} ${ev.time_hm}</div>
+          </div>
+        </li>`;
+      })
+      .join("");
+  }
+
+  async function loadMacroEvents() {
+    try {
+      macroData = await api("/api/macro-events");
+      renderMacroRibbon(macroData);
+      if (!$("macroModal")?.classList.contains("hidden")) {
+        renderMacroModal(macroData);
+      }
+      notifyMacroIfNeeded(macroData.week_events || []);
+    } catch (_) {}
+  }
+
+  function initMacroModal() {
+    const modal = $("macroModal");
+    const openModal = () => {
+      if (!modal) return;
+      modal.classList.remove("hidden");
+      if (macroData) renderMacroModal(macroData);
+      else loadMacroEvents();
+    };
+    const closeModal = () => modal?.classList.add("hidden");
+
+    $("macroRibbon")?.addEventListener("click", openModal);
+    $("openMacroModalBtn")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openModal();
+    });
+    $("closeMacroModalBtn")?.addEventListener("click", closeModal);
+    $("macroModalBackdrop")?.addEventListener("click", closeModal);
+
+    $("macroEventList")?.addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-del-macro]");
+      if (!btn) return;
+      const id = btn.dataset.delMacro;
+      try {
+        await api(`/api/macro-events/${id}`, { method: "DELETE" });
+        await loadMacroEvents();
+      } catch (err) {
+        alert(err.message);
+      }
+    });
+
+    $("macroAddForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        await api("/api/macro-events", {
+          method: "POST",
+          body: JSON.stringify({
+            title: fd.get("title"),
+            event_time: fd.get("event_time"),
+            impact: fd.get("impact"),
+          }),
+        });
+        e.target.reset();
+        await loadMacroEvents();
+      } catch (err) {
+        alert(err.message);
+      }
+    });
+  }
+
   // ========== 初始化 ==========
   applyTheme(state.themeMode);
   updateNotifyIcon();
   initFloatingBar();
+  initMacroModal();
   bindEvents();
   refreshAll(false);
   loadKline();
+  loadMacroEvents();
   setTimeout(checkUpdateSilently, 3000);
 
-  // 自动定时刷新：行情/持仓 15 秒，资讯 60 秒
+  // 自动定时刷新：行情/持仓 15 秒，资讯与宏观倒计时 60 秒（无秒级跳动）
   setInterval(async () => {
     try {
       await loadMarket(false);
@@ -1079,5 +1226,6 @@
 
   setInterval(() => {
     loadNews(false).catch(() => {});
+    loadMacroEvents();
   }, 60000);
 })();

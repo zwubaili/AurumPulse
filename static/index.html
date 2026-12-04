@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AurumPulse · 本地黄金投资信息终端</title>
-  <link rel="stylesheet" href="/styles.css?v=6" />
+  <link rel="stylesheet" href="/styles.css?v=8" />
 </head>
 <body>
   <div class="app-shell">
@@ -55,6 +55,20 @@
 
     <!-- 预警触发横幅 -->
     <div id="alertBanner" class="alert-banner hidden" role="alert"></div>
+
+    <!-- 黄金宏观波动节点单行事件带（仅展示本周事件，<=24h 切换分钟级倒计时） -->
+    <div id="macroRibbon" class="macro-ribbon" role="region" aria-label="本周黄金宏观波动节点">
+      <div class="macro-ribbon-label" id="macroRibbonLabel">
+        <span class="macro-dot" aria-hidden="true"></span>
+        <span>关键节点</span>
+      </div>
+      <div class="macro-ribbon-viewport" id="macroRibbonViewport">
+        <div class="macro-ribbon-track" id="macroRibbonTrack">
+          <span class="macro-empty">正在加载本周关键波动节点...</span>
+        </div>
+      </div>
+      <button class="macro-ribbon-more" id="openMacroModalBtn" title="查看未来 30 天节点与影响口诀">日程 ▸</button>
+    </div>
 
     <!-- 第一行：双核心行情 + 汇率溢价 -->
     <section class="ticker-grid" aria-label="核心黄金行情">
@@ -371,6 +385,27 @@
     </div>
   </div>
 
-  <script src="/app.js?v=6"></script>
+  <!-- 宏观波动节点详情与自定义弹窗 -->
+  <div id="macroModal" class="macro-modal hidden" role="dialog" aria-modal="true" aria-labelledby="macroModalTitle">
+    <div class="macro-modal-backdrop" id="macroModalBackdrop"></div>
+    <div class="macro-modal-panel">
+      <div class="macro-modal-head">
+        <div>
+          <h3 id="macroModalTitle">黄金宏观波动节点（未来 30 天）</h3>
+          <p class="section-sub">仅收录对金价有直接强冲击的一级事件 · 北京时间（自动适配美东夏/冬令时）</p>
+        </div>
+        <button class="icon-btn" id="closeMacroModalBtn" aria-label="关闭">✕</button>
+      </div>
+      <ul id="macroEventList" class="macro-event-list"></ul>
+      <form id="macroAddForm" class="macro-add-form">
+        <input type="text" name="title" maxlength="12" placeholder="自定义节点（如 关税生效）" required />
+        <input type="datetime-local" name="event_time" required />
+        <input type="text" name="impact" maxlength="80" placeholder="影响备注（可选）" />
+        <button type="submit" class="btn btn-primary btn-sm">添加</button>
+      </form>
+    </div>
+  </div>
+
+  <script src="/app.js?v=8"></script>
 </body>
 </html>

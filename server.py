@@ -26,6 +26,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 import updater
+import macro_events
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
@@ -111,6 +112,17 @@ def init_db():
         CREATE TABLE IF NOT EXISTS settings (
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
+        )
+        """
+    )
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS macro_custom_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            event_time TEXT NOT NULL,
+            impact TEXT DEFAULT '',
+            created_at TEXT DEFAULT (datetime('now', 'localtime'))
         )
         """
     )
@@ -981,6 +993,19 @@ class GoldAppHandler(SimpleHTTPRequestHandler):
                 self.send_json({"error": f"获取历史曲线失败: {e}"}, status=502)
             return
 
+        if path == "/api/macro-events":
+            try:
+                conn = get_db()
+                cur = conn.cursor()
+                cur.execute("SELECT id, title, event_time, impact FROM macro_custom_events ORDER BY event_time ASC")
+                custom_rows = [dict(r) for r in cur.fetchall()]
+                conn.close()
+                payload = macro_events.build_macro_payload(custom_rows=custom_rows, enable_feed=True)
+                self.send_json(payload)
+            except Exception as e:
+                self.send_json({"error": f"获取宏观节点失败: {e}"}, status=500)
+            return
+
         if path == "/api/alerts":
             conn = get_db()
             cur = conn.cursor()
@@ -1096,6 +1121,29 @@ class GoldAppHandler(SimpleHTTPRequestHandler):
                 self.send_json({"error": str(e)}, status=400)
             return
 
+        if path == "/api/macro-events":
+            try:
+                body = self.read_json_body()
+                title = (body.get("title") or "").strip()[:12]
+                event_time = (body.get("event_time") or "").strip().replace("T", " ")[:16]
+                impact = (body.get("impact") or "").strip()[:80]
+                if not title or not event_time:
+                    self.send_json({"error": "请填写事件标题和时间"}, status=400)
+                    return
+                conn = get_db()
+                cur = conn.cursor()
+                cur.execute(
+                    "INSERT INTO macro_custom_events (title, event_time, impact) VALUES (?, ?, ?)",
+                    (title, event_time, impact),
+                )
+                conn.commit()
+                new_id = cur.lastrowid
+                conn.close()
+                self.send_json({"ok": True, "id": new_id}, status=201)
+            except Exception as e:
+                self.send_json({"error": str(e)}, status=400)
+            return
+
         if path == "/api/ui-state":
             try:
                 body = self.read_json_body()
@@ -1167,6 +1215,17 @@ class GoldAppHandler(SimpleHTTPRequestHandler):
             conn = get_db()
             cur = conn.cursor()
             cur.execute("DELETE FROM alerts WHERE id = ?", (alert_id,))
+            conn.commit()
+            conn.close()
+            self.send_json({"ok": True})
+            return
+
+        m_macro = re.match(r"^/api/macro-events/(\d+)$", path)
+        if m_macro:
+            ev_id = int(m_macro.group(1))
+            conn = get_db()
+            cur = conn.cursor()
+            cur.execute("DELETE FROM macro_custom_events WHERE id = ?", (ev_id,))
             conn.commit()
             conn.close()
             self.send_json({"ok": True})
