@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AurumPulse · 黄金实时悬浮条",
-  "version": "1.4.0",
+  "version": "1.4.5",
   "description": "极简排他式黄金行情悬浮条（AU9999 / XAU/USD / 持仓浮盈），支持休市变灰、价格预警角标闪烁与系统弹窗。",
   "permissions": [
     "storage",

@@ -15,7 +15,7 @@ import urllib.request
 import zipfile
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.5"
 GITHUB_LATEST_API = "https://api.github.com/repos/zwubaili/AurumPulse/releases/latest"
 
 # 绝对不允许被更新覆盖的用户数据文件
