@@ -1,20 +1,35 @@
 {
   "manifest_version": 3,
-  "name": "AurumPulse · 黄金实时悬浮条",
-  "version": "1.4.5",
-  "description": "极简排他式黄金行情悬浮条（AU9999 / XAU/USD / 持仓浮盈），支持休市变灰、价格预警角标闪烁与系统弹窗。",
+  "name": "AurumPulse · 黄金实时终端与悬浮条",
+  "version": "2.0.0",
+  "description": "纯浏览器插件黄金投资终端：三层国内金价、历史K线、持仓盈亏、价格预警、宏观波动节点提醒与全网悬浮条，零环境依赖。",
   "permissions": [
     "storage",
+    "unlimitedStorage",
     "alarms",
     "notifications",
     "tabs",
-    "scripting"
+    "scripting",
+    "declarativeNetRequest"
   ],
   "host_permissions": [
-    "http://127.0.0.1:8765/*",
     "https://hq.sinajs.cn/*",
+    "https://stock2.finance.sina.com.cn/*",
+    "https://ms.jr.jd.com/*",
+    "https://feed.mix.sina.com.cn/*",
+    "https://cdn-rili.jin10.com/*",
+    "https://api.github.com/*",
     "<all_urls>"
   ],
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "sina_referer_rules",
+        "enabled": true,
+        "path": "rules.json"
+      }
+    ]
+  },
   "icons": {
     "128": "icon.png"
   },
@@ -22,7 +37,7 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "AurumPulse 黄金悬浮条",
+    "default_title": "AurumPulse 黄金终端",
     "default_icon": "icon.png",
     "default_popup": "popup.html"
   },

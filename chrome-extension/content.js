@@ -357,8 +357,9 @@
     const au = plat.active_quote || q.au9999;
     const xau = q.xau_usd;
     const auOpen = au.market_open !== false;
+    const xauOpen = xau.market_open !== false;
     const auCls = !auOpen ? "closed" : au.change >= 0 ? "up" : "down";
-    const xauCls = xau.change >= 0 ? "up" : "down";
+    const xauCls = !xauOpen ? "closed" : xau.change >= 0 ? "up" : "down";
     auLbl.textContent = plat.active_source === "czbank" ? "浙商" : plat.active_source === "xau_cny" ? "折合" : "AU9999";
 
     auVal.textContent = `¥${fmt(au.price)}`;
