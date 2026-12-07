@@ -148,7 +148,7 @@ function getMarketStatus() {
 
 // ========== 行情抓取（新浪 + 浙商积存金） ==========
 async function fetchSinaRaw() {
-  const url = `https://hq.sinajs.cn/list=hf_XAU,gds_AU9999,fx_susdcny&_=${Date.now()}`;
+  const url = "https://hq.sinajs.cn/list=hf_XAU,gds_AU9999,fx_susdcny";
   const resp = await fetchWithTimeout(url, { cache: "no-store" }, 5000);
   if (!resp.ok) throw new Error(`Sina HTTP ${resp.status}`);
   const buf = await resp.arrayBuffer();

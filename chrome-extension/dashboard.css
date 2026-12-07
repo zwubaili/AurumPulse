@@ -1142,13 +1142,13 @@ input:focus, select:focus {
   transition: color 0.15s ease, opacity 0.15s ease;
 }
 .macro-chip:hover {
-  color: var(--text);
+  color: var(--gold);
   opacity: 1;
 }
 .macro-chip.urgent {
   color: var(--gold);
   font-weight: 600;
-  opacity: 0.82;
+  opacity: 0.88;
 }
 .macro-chip.urgent:hover {
   color: var(--gold);

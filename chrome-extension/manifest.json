@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AurumPulse · 黄金实时终端与悬浮条",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "纯浏览器插件黄金投资终端：三层国内金价、历史K线、持仓盈亏、价格预警、宏观波动节点提醒与全网悬浮条，零环境依赖。",
   "permissions": [
     "storage",

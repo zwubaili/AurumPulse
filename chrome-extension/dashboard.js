@@ -1111,8 +1111,8 @@
 
     const chipsHtml = list
       .map(
-        (ev) =>
-          `<span class="macro-chip num ${ev.is_urgent ? "urgent" : ""}">${escapeHtml(ev.short_display)}</span>`
+        (ev, idx) =>
+          `<span class="macro-chip num ${ev.is_urgent || idx === 0 ? "urgent" : ""}">${escapeHtml(ev.short_display)}</span>`
       )
       .join(`<span class="macro-chip-sep">·</span>`);
 
