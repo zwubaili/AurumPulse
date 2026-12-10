@@ -769,6 +769,10 @@ async function getMacroEventsPayload() {
     const hm = `${pad2(ev.dt.getHours())}:${pad2(ev.dt.getMinutes())}`;
     const md = `${pad2(ev.dt.getMonth() + 1)}-${pad2(ev.dt.getDate())}`;
     const shortDisplay = isUrgent ? `${ev.title} · ${text}` : `${ev.title} · ${wd} ${hm}（${text}）`;
+    const eventUrl =
+      ev.source === "custom"
+        ? `https://www.bing.com/search?q=${encodeURIComponent(ev.title + " 黄金 最新")}`
+        : "https://rili.jin10.com/";
     upcoming.push({
       id: ev.id || null,
       key: `${ev.category}_${ev.dt.getFullYear()}${pad2(ev.dt.getMonth() + 1)}${pad2(ev.dt.getDate())}_${hm}`,
@@ -784,6 +788,7 @@ async function getMacroEventsPayload() {
       short_display: shortDisplay,
       impact: ev.impact,
       source: ev.source,
+      url: eventUrl,
     });
   }
 
@@ -798,6 +803,11 @@ async function getMacroEventsPayload() {
     for (const it of breakingItems) {
       const cleanTitle = String(it.title || "").replace(/【.*?】/g, "").trim();
       const shortTitle = cleanTitle.length > 16 ? cleanTitle.slice(0, 16) + "…" : cleanTitle;
+      let newsUrl = String(it.url || "").trim();
+      if (newsUrl.startsWith("//")) newsUrl = "https:" + newsUrl;
+      if (!/^https?:\/\//i.test(newsUrl)) {
+        newsUrl = `https://www.bing.com/search?q=${encodeURIComponent(shortTitle + " 黄金")}`;
+      }
       upcoming.push({
         id: null,
         key: `breaking_${it.time}_${shortTitle}`,
@@ -813,6 +823,7 @@ async function getMacroEventsPayload() {
         short_display: `突发 · ${shortTitle}`,
         impact: `${it.tag || "重大快讯"}（${it.source || "新浪财经"}）：${cleanTitle}`,
         source: "breaking",
+        url: newsUrl,
       });
     }
   } catch (_) {}

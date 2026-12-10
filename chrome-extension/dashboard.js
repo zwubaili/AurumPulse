@@ -1114,7 +1114,7 @@
     }
 
     // 文案未变化时不重建 DOM，避免每 60 秒轮询导致滚动条跳回起点
-    const key = list.map((e) => e.short_display).join("|");
+    const key = list.map((e) => `${e.short_display}@@${e.url || ""}`).join("|");
     if (key === lastMacroRibbonKey) return;
     lastMacroRibbonKey = key;
 
@@ -1122,7 +1122,7 @@
       list
         .map(
           (ev, idx) =>
-            `<span class="macro-chip num ${ev.is_urgent || idx === 0 ? "urgent" : ""}">${escapeHtml(ev.short_display)}</span>`
+            `<span class="macro-chip num ${ev.is_urgent || idx === 0 ? "urgent" : ""}" data-url="${escapeHtml(ev.url || "")}">${escapeHtml(ev.short_display)}</span>`
         )
         .join(`<span class="macro-chip-sep">·</span>`) + `<span class="macro-chip-sep">·</span>`;
 
@@ -1195,7 +1195,17 @@
     };
     const closeModal = () => modal?.classList.add("hidden");
 
-    $("macroRibbon")?.addEventListener("click", openModal);
+    // 事件委托：点击滚动文案直接新标签页跳转，绝不触发弹窗
+    $("macroRibbonTrack")?.addEventListener("click", (e) => {
+      const chip = e.target.closest(".macro-chip");
+      if (!chip) return;
+      e.stopPropagation();
+      const url = (chip.dataset.url || "").trim();
+      if (/^https?:\/\//i.test(url)) {
+        window.open(url, "_blank", "noopener,noreferrer");
+      }
+    });
+
     let resizeTimer = null;
     window.addEventListener("resize", () => {
       clearTimeout(resizeTimer);
@@ -1206,6 +1216,7 @@
         }
       }, 300);
     });
+    // 弹窗严格收口到右侧「日程 ▸」按钮
     $("openMacroModalBtn")?.addEventListener("click", (e) => {
       e.stopPropagation();
       openModal();

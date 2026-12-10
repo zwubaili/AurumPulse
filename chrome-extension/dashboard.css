@@ -1078,7 +1078,6 @@ input:focus, select:focus {
   border: 1px solid var(--border);
   background: var(--surface);
   font-size: 12.5px;
-  cursor: pointer;
   transition: border-color 0.15s ease;
 }
 .macro-ribbon:hover {
@@ -1146,6 +1145,7 @@ input:focus, select:focus {
   gap: 6px;
   color: var(--text-muted);
   opacity: 0.72;
+  cursor: pointer;
   transition: color 0.15s ease, opacity 0.15s ease;
 }
 .macro-chip:hover {
