@@ -1120,11 +1120,18 @@ input:focus, select:focus {
 .macro-ribbon-track {
   display: inline-flex;
   align-items: center;
-  gap: 24px;
   white-space: nowrap;
+  will-change: transform;
+}
+.macro-ribbon-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 24px;
+  padding-right: 24px;
+  flex-shrink: 0;
 }
 .macro-ribbon-track.scrolling {
-  animation: macro-marquee 24s linear infinite;
+  animation: macro-marquee var(--marquee-duration, 24s) linear infinite;
 }
 .macro-ribbon:hover .macro-ribbon-track.scrolling {
   animation-play-state: paused;

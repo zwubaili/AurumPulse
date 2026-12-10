@@ -583,6 +583,7 @@ async function fetchNews(force = false) {
         summary: (it.intro || "").slice(0, 120),
         url: it.url || it.wapurl || "",
         time: `${pad2(d.getHours())}:${pad2(d.getMinutes())}`,
+        ctime: Number(it.ctime) || Math.floor(Date.now() / 1000),
         category: isWorld ? "world" : "finance",
         source: it.media_name || "新浪财经",
         tag: isBull ? "利多信号" : isBear ? "压制信号" : isWorld ? "国际宏观" : "财经快讯",
@@ -626,11 +627,11 @@ function generateOfficialMacroEvents(nowBj) {
   const events = [];
   for (const [y, m, d] of OFFICIAL_FOMC_ET_DATES) {
     const dt = etToBjDate(y, m, d, 14, 0);
-    if (Math.abs(dt - nowBj) <= 65 * 86400000) {
+    if (Math.abs(dt - nowBj) <= 95 * 86400000) {
       events.push({ category: "fomc", title: EVENT_META.fomc.short_title, dt, impact: EVENT_META.fomc.impact, source: "official" });
     }
   }
-  for (const dm of [-1, 0, 1, 2]) {
+  for (const dm of [-1, 0, 1, 2, 3]) {
     const base = new Date(nowBj.getFullYear(), nowBj.getMonth() + dm, 1);
     const y = base.getFullYear();
     const m = base.getMonth() + 1;
@@ -657,26 +658,30 @@ function classifyMacroTitle(raw) {
 
 async function fetchMacroFeed(nowBj) {
   if (Date.now() - _mem.macroFeedTs < 6 * 3600 * 1000) return _mem.macroFeedEvents;
-  const results = [];
+  const tasks = [];
   for (let i = 0; i < 7; i++) {
     const d = new Date(nowBj.getFullYear(), nowBj.getMonth(), nowBj.getDate() + i);
     const url = `https://cdn-rili.jin10.com/web_data/${d.getFullYear()}/daily/${pad2(d.getMonth() + 1)}/${pad2(d.getDate())}/economics.json`;
-    try {
-      const resp = await fetchWithTimeout(url, { cache: "no-store" }, 2500);
-      if (!resp.ok) continue;
-      const arr = await resp.json();
-      if (!Array.isArray(arr)) continue;
-      for (const it of arr) {
-        const country = String(it.country || "");
-        if (country && !country.includes("美国")) continue;
-        const cat = classifyMacroTitle(`${country}${it.name || ""}`);
-        if (!cat || !it.pub_time) continue;
-        const parsed = new Date(it.pub_time);
-        if (Number.isNaN(parsed.getTime())) continue;
-        const bjDt = new Date(parsed.getTime() + parsed.getTimezoneOffset() * 60000 + 8 * 3600000);
-        results.push({ category: cat, title: EVENT_META[cat].short_title, dt: bjDt, impact: EVENT_META[cat].impact, source: "feed" });
-      }
-    } catch (_) {}
+    tasks.push(
+      fetchWithTimeout(url, { cache: "no-store" }, 2500)
+        .then((resp) => (resp.ok ? resp.json() : []))
+        .catch(() => [])
+    );
+  }
+  const settled = await Promise.allSettled(tasks);
+  const results = [];
+  for (const res of settled) {
+    const arr = res.status === "fulfilled" && Array.isArray(res.value) ? res.value : [];
+    for (const it of arr) {
+      const country = String(it.country || "");
+      if (country && !country.includes("美国")) continue;
+      const cat = classifyMacroTitle(`${country}${it.name || ""}`);
+      if (!cat || !it.pub_time) continue;
+      const parsed = new Date(it.pub_time);
+      if (Number.isNaN(parsed.getTime())) continue;
+      const bjDt = new Date(parsed.getTime() + parsed.getTimezoneOffset() * 60000 + 8 * 3600000);
+      results.push({ category: cat, title: EVENT_META[cat].short_title, dt: bjDt, impact: EVENT_META[cat].impact, source: "feed" });
+    }
   }
   _mem.macroFeedTs = Date.now();
   _mem.macroFeedEvents = results;
@@ -730,11 +735,14 @@ async function getMacroEventsPayload() {
 
   const cutoffPast = new Date(nowBj.getTime() - 3600000);
   const cutoff30d = new Date(nowBj.getTime() + 30 * 86400000);
+  const cutoff90d = new Date(nowBj.getTime() + 90 * 86400000);
   const upcoming = [];
 
   all.sort((a, b) => a.dt - b.dt);
   for (const ev of all) {
-    if (ev.dt < cutoffPast || ev.dt > cutoff30d) continue;
+    if (ev.dt < cutoffPast || ev.dt > cutoff90d) continue;
+    // 优先取 30 天内；若不足 3 件，自动向后顺延补足至至少 3 件固定大事件
+    if (ev.dt > cutoff30d && upcoming.length >= 3) break;
     const { text, isUrgent, diffSec } = formatMacroCountdown(ev.dt, nowBj);
     const wd = WEEKDAY_CN[ev.dt.getDay()];
     const hm = `${pad2(ev.dt.getHours())}:${pad2(ev.dt.getMinutes())}`;
@@ -757,6 +765,36 @@ async function getMacroEventsPayload() {
       source: ev.source,
     });
   }
+
+  // 叠加高阈值突发重大快讯（仅限近 3 小时内直接冲击黄金/宏观的一级关键词，最多 2 条）
+  try {
+    const newsRes = await fetchNews(false);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const breakingRe = /美联储|鲍威尔|降息|加息|非农|CPI|关税|中东|伊朗|以色列|俄乌|央行.*购金|现货黄金|国际金价/;
+    const breakingItems = (newsRes.items || [])
+      .filter((it) => breakingRe.test(it.title || "") && (!it.ctime || nowSec - it.ctime <= 3 * 3600))
+      .slice(0, 2);
+    for (const it of breakingItems) {
+      const cleanTitle = String(it.title || "").replace(/【.*?】/g, "").trim();
+      const shortTitle = cleanTitle.length > 16 ? cleanTitle.slice(0, 16) + "…" : cleanTitle;
+      upcoming.push({
+        id: null,
+        key: `breaking_${it.time}_${shortTitle}`,
+        category: "breaking",
+        title: shortTitle,
+        event_time: `${nowBj.getFullYear()}-${pad2(nowBj.getMonth() + 1)}-${pad2(nowBj.getDate())} ${it.time || ""}`,
+        date_md: `${pad2(nowBj.getMonth() + 1)}-${pad2(nowBj.getDate())}`,
+        weekday: "今日",
+        time_hm: it.time || "",
+        countdown: "实时突发",
+        is_urgent: false,
+        diff_sec: 999999,
+        short_display: `突发 · ${shortTitle}`,
+        impact: `${it.tag || "重大快讯"}（${it.source || "新浪财经"}）：${cleanTitle}`,
+        source: "breaking",
+      });
+    }
+  } catch (_) {}
 
   return {
     now: fmtBjDateTime(nowBj).slice(0, 16),

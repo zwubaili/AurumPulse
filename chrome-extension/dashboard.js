@@ -1094,30 +1094,50 @@
     }
   }
 
+  let lastMacroRibbonKey = "";
+
   function renderMacroRibbon(data) {
     const ribbon = $("macroRibbon");
+    const viewport = $("macroRibbonViewport");
     const track = $("macroRibbonTrack");
-    if (!ribbon || !track || !data) return;
+    if (!ribbon || !viewport || !track || !data) return;
 
     const list = data.upcoming_events || [];
     const hasUrgent = list.some((e) => e.is_urgent);
     ribbon.classList.toggle("has-urgent", hasUrgent);
 
     if (!list.length) {
+      lastMacroRibbonKey = "__empty__";
       track.classList.remove("scrolling");
       track.innerHTML = `<span class="macro-empty">近期暂无高影响宏观波动节点</span>`;
       return;
     }
 
-    const chipsHtml = list
-      .map(
-        (ev, idx) =>
-          `<span class="macro-chip num ${ev.is_urgent || idx === 0 ? "urgent" : ""}">${escapeHtml(ev.short_display)}</span>`
-      )
-      .join(`<span class="macro-chip-sep">·</span>`);
+    // 文案未变化时不重建 DOM，避免每 60 秒轮询导致滚动条跳回起点
+    const key = list.map((e) => e.short_display).join("|");
+    if (key === lastMacroRibbonKey) return;
+    lastMacroRibbonKey = key;
 
-    // 所有即将到来的核心节点无缝循环滚动，悬停自动暂停
-    track.innerHTML = `${chipsHtml}<span class="macro-chip-sep">·</span>${chipsHtml}`;
+    const unitHtml =
+      list
+        .map(
+          (ev, idx) =>
+            `<span class="macro-chip num ${ev.is_urgent || idx === 0 ? "urgent" : ""}">${escapeHtml(ev.short_display)}</span>`
+        )
+        .join(`<span class="macro-chip-sep">·</span>`) + `<span class="macro-chip-sep">·</span>`;
+
+    // 先测单组宽度，按视口宽度自动补足重复次数，保证半程宽度 >= 视口宽度，彻底杜绝右侧断档
+    track.classList.remove("scrolling");
+    track.innerHTML = `<div class="macro-ribbon-group">${unitHtml}</div>`;
+    const unitW = track.firstElementChild?.getBoundingClientRect().width || 300;
+    const viewW = viewport.getBoundingClientRect().width || 900;
+    const repeat = Math.max(1, Math.ceil(viewW / Math.max(unitW, 120)));
+    const halfHtml = `<div class="macro-ribbon-group">${unitHtml}</div>`.repeat(repeat);
+
+    track.innerHTML = halfHtml + halfHtml;
+    const halfW = unitW * repeat;
+    const durationSec = Math.max(16, Math.round(halfW / 42));
+    track.style.setProperty("--marquee-duration", `${durationSec}s`);
     track.classList.add("scrolling");
   }
 
@@ -1129,7 +1149,7 @@
       list.innerHTML = `<li class="empty-cell">未来 30 天暂无关键宏观节点</li>`;
       return;
     }
-    const srcMap = { official: "官方日程", feed: "日历同步", custom: "自定义" };
+    const srcMap = { official: "官方日程", feed: "日历同步", custom: "自定义", breaking: "实时突发" };
     list.innerHTML = items
       .map((ev) => {
         const delBtn =
@@ -1176,6 +1196,16 @@
     const closeModal = () => modal?.classList.add("hidden");
 
     $("macroRibbon")?.addEventListener("click", openModal);
+    let resizeTimer = null;
+    window.addEventListener("resize", () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        if (macroData) {
+          lastMacroRibbonKey = "";
+          renderMacroRibbon(macroData);
+        }
+      }, 300);
+    });
     $("openMacroModalBtn")?.addEventListener("click", (e) => {
       e.stopPropagation();
       openModal();
