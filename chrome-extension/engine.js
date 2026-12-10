@@ -562,19 +562,39 @@ async function computePortfolio(activePrice) {
   };
 }
 
-// ========== 财经快讯 ==========
+// ========== 财经快讯 & 国际大事（双频道并行抓取） ==========
 async function fetchNews(force = false) {
   if (!force && _mem.newsData && Date.now() - _mem.newsTs < 60000) {
     return _mem.newsData;
   }
   try {
-    const url = "https://feed.mix.sina.com.cn/api/roll/get?pageid=153&lid=2516&k=&num=25&page=1";
-    const resp = await fetchWithTimeout(url, { cache: "no-store" }, 5000);
-    const json = await resp.json();
-    const list = json?.result?.data || [];
-    const items = list.map((it) => {
+    const urls = [
+      { url: "https://feed.mix.sina.com.cn/api/roll/get?pageid=153&lid=2516&k=&num=20&page=1", cat: "finance" },
+      { url: "https://feed.mix.sina.com.cn/api/roll/get?pageid=153&lid=2515&k=&num=15&page=1", cat: "world" },
+    ];
+    const settled = await Promise.allSettled(
+      urls.map((u) => fetchWithTimeout(u.url, { cache: "no-store" }, 5000).then((r) => r.json()))
+    );
+    const seen = new Set();
+    const rawList = [];
+    settled.forEach((res, idx) => {
+      if (res.status !== "fulfilled") return;
+      const arr = res.value?.result?.data || [];
+      const defaultCat = urls[idx].cat;
+      for (const it of arr) {
+        const title = (it.title || "").trim();
+        if (!title || seen.has(title)) continue;
+        seen.add(title);
+        rawList.push({ ...it, _defaultCat: defaultCat });
+      }
+    });
+    rawList.sort((a, b) => (Number(b.ctime) || 0) - (Number(a.ctime) || 0));
+
+    const items = rawList.slice(0, 35).map((it) => {
       const title = it.title || "";
-      const isWorld = /美联储|美债|中东|伊朗|以色列|俄乌|关税|特朗普|黄金|央行|非农|CPI/.test(title);
+      const isWorld =
+        it._defaultCat === "world" ||
+        /美联储|美债|中东|伊朗|以色列|俄乌|关税|特朗普|黄金|央行|非农|CPI|美国|欧洲|日本/.test(title);
       const isBull = /降息|避险|冲突|增持|新高|大涨|突破/.test(title);
       const isBear = /加息|大跌|跳水|回落|走强/.test(title);
       const d = new Date((Number(it.ctime) || Date.now() / 1000) * 1000);
@@ -590,12 +610,13 @@ async function fetchNews(force = false) {
         impact: isBull ? "bull" : isBear ? "bear" : "neutral",
       };
     });
-    const res = { updated_at: fmtBjDateTime(getBjNow()).slice(11), items };
+    const nowTime = fmtBjDateTime(getBjNow()).slice(11);
+    const res = { live: true, fetched_at: nowTime, updated_at: nowTime, items };
     _mem.newsData = res;
     _mem.newsTs = Date.now();
     return res;
   } catch (_) {
-    return _mem.newsData || { updated_at: "--", items: [] };
+    return _mem.newsData || { live: false, fetched_at: "--", updated_at: "--", items: [] };
   }
 }
 
