@@ -124,6 +124,136 @@
       </article>
     </section>
 
+    <!-- 买金风控诊断面板（精密金融终端分栏 · 无嵌套卡片 · 通俗大白话） -->
+    <section class="card risk-panel" id="riskDiagCard" aria-label="买金风控诊断">
+      <div class="risk-panel-head">
+        <div class="risk-panel-title-wrap">
+          <svg class="risk-brand-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+            <path d="M9 12l2 2 4-4" />
+          </svg>
+          <h2 class="risk-panel-title">买金风控诊断</h2>
+          <span class="risk-source-pill" id="riskSourcePill">本地快照</span>
+          <span class="risk-diag-meta num" id="riskDiagMeta">正在读取最新诊断...</span>
+        </div>
+        <span class="risk-disclaimer" title="历史统计规律不代表未来收益，投资需结合自身风险承受能力">基于历史数据统计，仅供参考，不构成投资建议</span>
+        <div class="risk-panel-actions">
+          <button class="risk-action-btn" id="riskConfigBtn" type="button" title="绑定 GitHub 私有仓库发布的信号直链">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+            </svg>
+            <span>信号源</span>
+          </button>
+          <button class="risk-action-btn" id="riskRefreshBtn" type="button" title="重新拉取最新诊断">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <polyline points="21 3 21 9 15 9" />
+            </svg>
+            <span id="riskRefreshText">刷新</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 内联信号源配置条（点击“信号源”展开，替代原生 prompt） -->
+      <div class="risk-config-bar hidden" id="riskConfigBar">
+        <input
+          type="url"
+          id="riskUrlInput"
+          class="risk-url-input"
+          placeholder="粘贴 GitHub Gist 的 latest_signal.json Raw 直链（留空则切回本地快照）"
+          autocomplete="off"
+        />
+        <span class="risk-config-error hidden" id="riskConfigError"></span>
+        <div class="risk-config-btns">
+          <button class="btn btn-primary btn-sm" id="riskUrlSaveBtn" type="button">保存</button>
+          <button class="btn btn-ghost btn-sm" id="riskUrlCancelBtn" type="button">取消</button>
+        </div>
+      </div>
+
+      <!-- 四栏精密分隔主体（无嵌套卡片） -->
+      <div class="risk-columns">
+        <!-- 1. 核心状态与风险灯 -->
+        <div class="risk-col risk-col-primary">
+          <div class="risk-col-top">
+            <span class="risk-col-label">当前状态</span>
+            <div class="risk-level-bars" id="riskLevelBars" aria-label="风险热度等级">
+              <span class="risk-seg"></span>
+              <span class="risk-seg"></span>
+              <span class="risk-seg"></span>
+            </div>
+          </div>
+          <div class="risk-primary-line">
+            <span class="risk-status-dot" id="riskStatusDot" aria-hidden="true"></span>
+            <span class="risk-primary-val" id="riskLightVal">--</span>
+          </div>
+          <p class="risk-col-sub" id="riskLightSub">综合近期涨幅、波动与差价判断</p>
+        </div>
+
+        <!-- 2. 国内买贵了吗 + 22 年历史刻度尺 -->
+        <div class="risk-col">
+          <div class="risk-col-top">
+            <span class="risk-col-label">国内买贵了吗</span>
+            <span class="risk-pill-num num" id="riskPremBadge">--</span>
+          </div>
+          <div class="risk-val" id="riskPremVal">--</div>
+          <div class="risk-meter" id="riskPremMeter">
+            <div class="risk-meter-track">
+              <span class="risk-meter-zone low"></span>
+              <span class="risk-meter-zone mid"></span>
+              <span class="risk-meter-zone high"></span>
+            </div>
+            <div class="risk-meter-dots" id="riskPremDots"></div>
+            <button
+              type="button"
+              class="risk-meter-thumb"
+              id="riskPremThumb"
+              style="left: 50%;"
+              aria-label="当前国内价位"
+            ></button>
+            <div class="risk-meter-tooltip hidden" id="riskPremTooltip" role="tooltip"></div>
+          </div>
+          <p class="risk-col-sub" id="riskPremSub">对比 2004 年以来国内差价水平</p>
+        </div>
+
+        <!-- 3. 建议补仓间隔 -->
+        <div class="risk-col">
+          <div class="risk-col-top">
+            <span class="risk-col-label">建议补仓间隔</span>
+            <span class="risk-vol-tag" id="riskVolTag">--</span>
+          </div>
+          <div class="risk-grid-hero num" id="riskGridVal">--</div>
+          <p class="risk-col-sub" id="riskGridSub">按近期波动自动调整，防止过早满仓</p>
+        </div>
+
+        <!-- 4. 涨跌原因拆解 + 盘中实时状态 -->
+        <div class="risk-col">
+          <div class="risk-col-top">
+            <span class="risk-col-label">近期涨跌拆解</span>
+            <span class="risk-pulse-pill" id="riskPulsePill">
+              <span class="risk-pulse-dot" id="riskPulseDot" aria-hidden="true"></span>
+              <span id="riskPulseTag">监测中</span>
+            </span>
+          </div>
+          <div class="risk-tri-grid num" id="riskCauseVal">
+            <div class="risk-tri-cell">
+              <span class="risk-tri-k">国际</span>
+              <span class="risk-tri-v" id="riskTriXau">--</span>
+            </div>
+            <div class="risk-tri-cell">
+              <span class="risk-tri-k">汇率</span>
+              <span class="risk-tri-v" id="riskTriFx">--</span>
+            </div>
+            <div class="risk-tri-cell">
+              <span class="risk-tri-k">国内情绪</span>
+              <span class="risk-tri-v" id="riskTriPrem">--</span>
+            </div>
+          </div>
+          <p class="risk-col-sub num" id="riskPulseSub">盘中波动监测中...</p>
+        </div>
+      </div>
+    </section>
+
     <!-- 主体两列布局 -->
     <main class="main-grid">
       <!-- 左列：走势图 + 持仓账本 + 换算工具 -->

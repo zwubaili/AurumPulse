@@ -193,6 +193,7 @@
     }
     if (m.ui_state) syncFloatFromServer(m.ui_state);
     updateFloatingBar();
+    if (typeof syncRiskMeterWithLive === "function") syncRiskMeterWithLive();
     handleTriggeredAlerts(m.triggered_alerts || []);
   }
 
@@ -1293,12 +1294,579 @@
     });
   }
 
+  // ========== 买金风控诊断卡（通俗大白话渲染 + 私有仓库 Gist 远程拉取） ==========
+  const RISK_URL_STORAGE_KEY = "aurumpulse_risk_signal_url";
+  let riskReqSeq = 0;
+  let lastRiskSignal = null;
+  let lastRiskSource = { label: "本地快照", tone: "local" };
+
+  function toFiniteNum(val) {
+    if (val === null || val === undefined || val === "") return null;
+    const n = Number(val);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function estimatePercentileFromAnchors(premPct, anchors) {
+    if (!Array.isArray(anchors) || anchors.length < 2) return null;
+    const pts = anchors
+      .map((a) => ({ pct: toFiniteNum(a && a.pct), val: toFiniteNum(a && a.prem_pct) }))
+      .filter((p) => p.pct !== null && p.val !== null)
+      .sort((a, b) => a.pct - b.pct);
+    if (pts.length < 2) return null;
+    if (premPct <= pts[0].val) {
+      const slope = (pts[1].val - pts[0].val) / Math.max(1, pts[1].pct - pts[0].pct);
+      const est = slope > 0 ? pts[0].pct - (pts[0].val - premPct) / slope : pts[0].pct;
+      return Math.max(1, Math.min(pts[0].pct, est));
+    }
+    const last = pts[pts.length - 1];
+    const prev = pts[pts.length - 2];
+    if (premPct >= last.val) {
+      const slope = (last.val - prev.val) / Math.max(1, last.pct - prev.pct);
+      const est = slope > 0 ? last.pct + (premPct - last.val) / slope : last.pct;
+      return Math.max(last.pct, Math.min(99, est));
+    }
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      if (premPct >= a.val && premPct <= b.val) {
+        const span = b.val - a.val;
+        const t = span > 1e-6 ? (premPct - a.val) / span : 0.5;
+        return a.pct + t * (b.pct - a.pct);
+      }
+    }
+    return null;
+  }
+
+  function syncRiskMeterWithLive() {
+    if (lastRiskSignal) {
+      renderRiskSignal(lastRiskSignal, lastRiskSource.label, lastRiskSource.tone);
+    }
+  }
+
+  function isValidSignalPayload(data) {
+    if (!data || typeof data !== "object" || Array.isArray(data)) return false;
+    if (typeof data.date !== "string" || !data.date.trim()) return false;
+    const hasCoreField =
+      toFiniteNum(data.cn_premium_pct) !== null ||
+      (Array.isArray(data.suggested_buy_grid_cny) && data.suggested_buy_grid_cny.length >= 2) ||
+      toFiniteNum(data.crowding_score_0_to_3) !== null;
+    return hasCoreField;
+  }
+
+  function isAllowedSignalUrl(url) {
+    try {
+      const parsed = new URL(url);
+      return parsed.protocol === "https:" || parsed.protocol === "http:";
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function getSavedRiskUrl() {
+    try {
+      if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+        const res = await chrome.storage.local.get(RISK_URL_STORAGE_KEY);
+        return (res && res[RISK_URL_STORAGE_KEY]) || "";
+      }
+      return localStorage.getItem(RISK_URL_STORAGE_KEY) || "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  async function setSavedRiskUrl(url) {
+    try {
+      if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+        await chrome.storage.local.set({ [RISK_URL_STORAGE_KEY]: url });
+      } else {
+        localStorage.setItem(RISK_URL_STORAGE_KEY, url);
+      }
+    } catch (_) {}
+  }
+
+  function renderRiskSignal(sig, sourceLabel, sourceTone = "local") {
+    lastRiskSignal = sig;
+    lastRiskSource = { label: sourceLabel, tone: sourceTone };
+    const metaEl = document.getElementById("riskDiagMeta");
+    const sourcePillEl = document.getElementById("riskSourcePill");
+    const statusDotEl = document.getElementById("riskStatusDot");
+    const levelBarsEl = document.getElementById("riskLevelBars");
+    const lightValEl = document.getElementById("riskLightVal");
+    const lightSubEl = document.getElementById("riskLightSub");
+    const premBadgeEl = document.getElementById("riskPremBadge");
+    const premValEl = document.getElementById("riskPremVal");
+    const premThumbEl = document.getElementById("riskPremThumb");
+    const premSubEl = document.getElementById("riskPremSub");
+    const volTagEl = document.getElementById("riskVolTag");
+    const gridValEl = document.getElementById("riskGridVal");
+    const gridSubEl = document.getElementById("riskGridSub");
+    const triXauEl = document.getElementById("riskTriXau");
+    const triFxEl = document.getElementById("riskTriFx");
+    const triPremEl = document.getElementById("riskTriPrem");
+    const pulsePillEl = document.getElementById("riskPulsePill");
+    const pulseTagEl = document.getElementById("riskPulseTag");
+    const pulseSubEl = document.getElementById("riskPulseSub");
+    if (!metaEl || !sig) return;
+
+    if (sourcePillEl) {
+      sourcePillEl.className = "risk-source-pill";
+      if (sourceTone === "cloud") {
+        sourcePillEl.textContent = "云端同步";
+        sourcePillEl.classList.add("is-cloud");
+      } else if (sourceTone === "warn") {
+        sourcePillEl.textContent = "已回退本地";
+        sourcePillEl.classList.add("is-warn");
+      } else {
+        sourcePillEl.textContent = "本地快照";
+      }
+    }
+    metaEl.textContent = sourceTone === "warn"
+      ? `${sig.date || "--"} · ${sourceLabel}`
+      : `截至 ${sig.date || "--"}`;
+
+    // 1. 当前状态与三段热度灯（零 Emoji，纯几何指示器）
+    const score = toFiniteNum(sig.crowding_score_0_to_3);
+    const segs = levelBarsEl ? Array.from(levelBarsEl.querySelectorAll(".risk-seg")) : [];
+    segs.forEach((s) => { s.className = "risk-seg"; });
+    if (statusDotEl) statusDotEl.className = "risk-status-dot";
+
+    if (score === null) {
+      lightValEl.textContent = "暂无状态数据";
+      lightSubEl.textContent = "等待完整行情因子更新";
+    } else if (score >= 3) {
+      if (statusDotEl) statusDotEl.classList.add("is-danger");
+      segs.forEach((s) => s.classList.add("is-danger"));
+      lightValEl.textContent = "市场过热，别追高";
+      lightSubEl.textContent = "涨幅、波动与国内差价同时偏高，防急跌洗盘";
+    } else if (score === 2) {
+      if (statusDotEl) statusDotEl.classList.add("is-warn");
+      segs.slice(0, 2).forEach((s) => s.classList.add("is-warn"));
+      lightValEl.textContent = "局部偏热，慢点买";
+      lightSubEl.textContent = "已有两项指标偏高，建议放慢节奏分批控制仓位";
+    } else {
+      if (statusDotEl) statusDotEl.classList.add("is-ok");
+      segs.slice(0, 1).forEach((s) => s.classList.add("is-ok"));
+      lightValEl.textContent = "状态正常，按计划买";
+      lightSubEl.textContent = "未出现明显扎堆过热，可按自己节奏定投";
+    }
+
+    // 2. 国内买贵了吗 + 2004 年以来价位标尺（含 3 层防溢出冗余机制：脏数据熔断 / 休市防错配 / 极值破表提示）
+    const anchors = Array.isArray(sig.cn_premium_anchors) ? sig.cn_premium_anchors : [];
+    const liveM = state && state.market ? state.market : null;
+    const livePlat = liveM && liveM.platform ? liveM.platform : {};
+    const liveAuObj = liveM ? (livePlat.active_quote || liveM.au9999) : null;
+    const liveAu = liveAuObj ? toFiniteNum(liveAuObj.price) : null;
+    const liveIntl = liveM ? toFiniteNum(liveM.intl_cny_per_g) : null;
+    const isDomesticClosed = Boolean(liveAuObj && liveAuObj.market_open === false);
+    const isIntlFallback = livePlat.active_source === "xau_cny";
+
+    let useLiveMarket = false;
+    let liveFallbackNote = "";
+    let premPct = toFiniteNum(sig.cn_premium_pct);
+    let premP = toFiniteNum(sig.cn_premium_percentile);
+    let curAuPrice = toFiniteNum(sig.au9999_cny);
+    let baseIntlPrice = toFiniteNum(sig.xau_cny_g);
+
+    if (liveAu !== null && liveAu > 100 && liveIntl !== null && liveIntl > 100) {
+      if (isDomesticClosed || isIntlFallback) {
+        // 冗余保护 2：休市或切换国际折合时，避免拿停盘价与实时国际价错配出“伪溢价”
+        liveFallbackNote = isDomesticClosed ? "国内休市 · 沿用最近有效差价" : "国际折合模式 · 沿用国内基准差价";
+      } else {
+        const rawLivePrem = ((liveAu - liveIntl) / liveIntl) * 100;
+        // 冗余保护 1：极端脏数据物理熔断区间 [-10%, +15%]
+        if (rawLivePrem >= -10 && rawLivePrem <= 15) {
+          useLiveMarket = true;
+          curAuPrice = liveAu;
+          baseIntlPrice = liveIntl;
+          premPct = rawLivePrem;
+          const liveEstP = estimatePercentileFromAnchors(premPct, anchors);
+          if (liveEstP !== null) premP = liveEstP;
+        } else {
+          liveFallbackNote = "实时报价波动异常 · 已熔断回退基准";
+        }
+      }
+    }
+
+    const premDotsEl = document.getElementById("riskPremDots");
+    const premTipEl = document.getElementById("riskPremTooltip");
+    const premMeterEl = document.getElementById("riskPremMeter");
+
+    const showMeterTip = (pctPos, title, priceStr, subStr) => {
+      if (!premTipEl) return;
+      premTipEl.textContent = "";
+      const row1 = document.createElement("div");
+      const tSpan = document.createElement("span");
+      tSpan.className = "risk-tip-title";
+      tSpan.textContent = title;
+      const pSpan = document.createElement("span");
+      pSpan.className = "risk-tip-price num";
+      pSpan.textContent = priceStr;
+      row1.appendChild(tSpan);
+      row1.appendChild(pSpan);
+      premTipEl.appendChild(row1);
+      if (subStr) {
+        const sSpan = document.createElement("span");
+        sSpan.className = "risk-tip-sub num";
+        sSpan.textContent = subStr;
+        premTipEl.appendChild(sSpan);
+      }
+      premTipEl.style.left = `${pctPos}%`;
+      premTipEl.className = "risk-meter-tooltip";
+      if (pctPos <= 22) premTipEl.classList.add("align-left");
+      else if (pctPos >= 78) premTipEl.classList.add("align-right");
+    };
+
+    const hideMeterTip = () => {
+      if (premTipEl) premTipEl.classList.add("hidden");
+    };
+
+    // 防止 15 秒行情刷新重建锚点时残留僵尸 Tooltip
+    hideMeterTip();
+    if (premMeterEl) {
+      premMeterEl.onmouseleave = hideMeterTip;
+    }
+
+    if (premPct === null || premP === null) {
+      if (premBadgeEl) {
+        premBadgeEl.textContent = "--";
+        premBadgeEl.className = "risk-pill-num num";
+      }
+      if (premDotsEl) premDotsEl.textContent = "";
+      if (premThumbEl) {
+        premThumbEl.classList.add("hidden");
+        premThumbEl.onmouseenter = null;
+        premThumbEl.onfocus = null;
+        premThumbEl.onmouseleave = null;
+        premThumbEl.onblur = null;
+      }
+      premValEl.textContent = "暂无国内差价";
+      premSubEl.textContent = "等待国内 AU9999 行情同步";
+    } else {
+      const premSign = premPct >= 0 ? `+${premPct.toFixed(2)}%` : `${premPct.toFixed(2)}%`;
+      const isExtremeHigh = premP >= 98;
+      const isExtremeLow = premP <= 2;
+
+      const fmtSpreadCny = (diffCny, fallbackSign = premSign) => {
+        if (diffCny === null) return `差价 ${fallbackSign}`;
+        if (Math.abs(diffCny) < 0.05) return "与国际持平";
+        return diffCny > 0
+          ? `比国际贵 ¥${diffCny.toFixed(1)}/克`
+          : `比国际便宜 ¥${Math.abs(diffCny).toFixed(1)}/克`;
+      };
+
+      const curSpreadCny = (curAuPrice !== null && baseIntlPrice !== null)
+        ? (curAuPrice - baseIntlPrice)
+        : (baseIntlPrice !== null ? baseIntlPrice * (premPct / 100) : null);
+
+      if (premBadgeEl) {
+        premBadgeEl.textContent = fmtSpreadCny(curSpreadCny, premSign);
+        premBadgeEl.className = "risk-pill-num num " + (premP >= 90 ? "is-up" : premP <= 20 ? "is-down" : "");
+      }
+      const clampedThumb = Math.max(2, Math.min(98, premP));
+      if (premThumbEl) {
+        premThumbEl.classList.remove("hidden");
+        premThumbEl.style.left = `${clampedThumb}%`;
+        const showCurrentTip = () => {
+          const priceStr = curAuPrice !== null ? `¥${curAuPrice.toFixed(2)}/克` : "--";
+          const tagTitle = useLiveMarket ? "当前" : "最近基准";
+          const extremeNote = isExtremeHigh
+            ? "已达历史顶部极值"
+            : isExtremeLow
+              ? "已达历史底部极值"
+              : `2004 年以来 ${premP.toFixed(0)}% 分位`;
+          showMeterTip(
+            clampedThumb,
+            `${tagTitle} ·`,
+            fmtSpreadCny(curSpreadCny, premSign),
+            `国内 ${priceStr}（${premSign} · ${extremeNote}）`
+          );
+        };
+        premThumbEl.onmouseenter = showCurrentTip;
+        premThumbEl.onfocus = showCurrentTip;
+        premThumbEl.onmouseleave = hideMeterTip;
+        premThumbEl.onblur = hideMeterTip;
+      }
+
+      // 渲染 5 个 2004 年以来关键分位差价点（主行先说每克贵/便宜几元，副行附今日折合参考价）
+      if (premDotsEl) {
+        premDotsEl.textContent = "";
+        anchors.forEach((a) => {
+          const pct = toFiniteNum(a && a.pct);
+          const aprem = toFiniteNum(a && a.prem_pct);
+          if (pct === null || aprem === null) return;
+          const dot = document.createElement("button");
+          dot.type = "button";
+          dot.className = "risk-meter-dot " + (pct <= 20 ? "zone-low" : pct >= 90 ? "zone-high" : "zone-mid");
+          dot.style.left = `${Math.max(2, Math.min(98, pct))}%`;
+          dot.setAttribute("aria-label", `${a.label || ""}差价参考`);
+          const openTip = () => {
+            const pSign = aprem >= 0 ? `+${aprem.toFixed(2)}%` : `${aprem.toFixed(2)}%`;
+            const diffCny = baseIntlPrice !== null ? baseIntlPrice * (aprem / 100) : null;
+            const refPrice = baseIntlPrice !== null ? baseIntlPrice + diffCny : null;
+            const mainStr = fmtSpreadCny(diffCny, pSign);
+            const subStr = refPrice !== null
+              ? `折合今日 ≈ ¥${refPrice.toFixed(2)}/克（${pSign}）`
+              : `2004 年以来 ${pct}% 分位`;
+            showMeterTip(pct, `${a.label || `${pct}%位`} ·`, mainStr, subStr);
+          };
+          dot.addEventListener("mouseenter", openTip);
+          dot.addEventListener("focus", openTip);
+          dot.addEventListener("mouseleave", hideMeterTip);
+          dot.addEventListener("blur", hideMeterTip);
+          premDotsEl.appendChild(dot);
+        });
+      }
+
+      // 冗余保护 3：极值破表提示 + 精炼单行大白话（确保全屏 4 栏底行齐平不折行）
+      if (isExtremeHigh) {
+        premValEl.textContent = "极度偏贵（破极值）";
+        premSubEl.textContent = liveFallbackNote || "突破 2004 年以来极值 · 警惕急回落";
+      } else if (premP >= 90) {
+        premValEl.textContent = "国内偏贵";
+        const isPolicy = String(sig.cn_premium_regime || "").includes("政策");
+        premSubEl.textContent = liveFallbackNote || (isPolicy
+          ? "持续偏贵 · 注意政策因素，慎等回调"
+          : `高于历史 ${premP.toFixed(0)}% 交易日 · 1 月内易回落`);
+      } else if (isExtremeLow) {
+        premValEl.textContent = "极度划算（破极值）";
+        premSubEl.textContent = liveFallbackNote || "跌破 2004 年以来极值 · 罕见折价";
+      } else if (premP <= 20) {
+        premValEl.textContent = "比较划算";
+        premSubEl.textContent = liveFallbackNote || "2004 年以来低水分区间 · 买得划算";
+      } else {
+        premValEl.textContent = "价格合理";
+        premSubEl.textContent = liveFallbackNote || "2004 年以来正常差价 · 没多花冤枉钱";
+      }
+    }
+
+    // 3. 建议补仓间隔（大号金融等宽数字 + 单位层级）
+    const grid = Array.isArray(sig.suggested_buy_grid_cny) ? sig.suggested_buy_grid_cny : null;
+    const g0 = grid && grid.length >= 2 ? toFiniteNum(grid[0]) : null;
+    const g1 = grid && grid.length >= 2 ? toFiniteNum(grid[1]) : null;
+    const volP = toFiniteNum(sig.volatility_percentile);
+    if (g0 !== null && g1 !== null) {
+      gridValEl.textContent = "";
+      gridValEl.appendChild(document.createTextNode(`每跌 ¥${g0.toFixed(1)} ~ ${g1.toFixed(1)}`));
+      const unitSpan = document.createElement("span");
+      unitSpan.className = "risk-grid-unit";
+      unitSpan.textContent = "/克";
+      gridValEl.appendChild(unitSpan);
+
+      const isHighVol = volP !== null && volP >= 80;
+      if (volTagEl) {
+        volTagEl.textContent = isHighVol ? "高波动 · 宽间隔" : "波动平稳";
+        volTagEl.className = isHighVol ? "risk-vol-tag is-high" : "risk-vol-tag";
+      }
+      gridSubEl.textContent = isHighVol
+        ? "近期晃动较大，拉宽间隔更不容易过早满仓"
+        : "近期波动平稳，可按常规间隔分批低吸";
+    } else {
+      if (volTagEl) {
+        volTagEl.textContent = "--";
+        volTagEl.className = "risk-vol-tag";
+      }
+      gridValEl.textContent = "暂无补仓建议";
+      gridSubEl.textContent = "等待波动率模型更新";
+    }
+
+    // 4. 涨跌原因三列拆解（同频粉涨绿跌）+ 盘中小时状态
+    const tri = sig.cn_tri_attribution;
+    const setTriCell = (el, rawVal) => {
+      if (!el) return;
+      const n = toFiniteNum(rawVal);
+      if (n === null) {
+        el.textContent = "--";
+        el.className = "risk-tri-v is-flat";
+        return;
+      }
+      el.textContent = n >= 0 ? `+${n.toFixed(2)}%` : `${n.toFixed(2)}%`;
+      if (Math.abs(n) < 0.005) {
+        el.className = "risk-tri-v is-flat";
+      } else {
+        el.className = n > 0 ? "risk-tri-v is-up" : "risk-tri-v is-down";
+      }
+    };
+    if (tri && typeof tri === "object") {
+      setTriCell(triXauEl, tri.xau_usd_contrib_pct);
+      setTriCell(triFxEl, tri.usdcny_contrib_pct);
+      setTriCell(triPremEl, tri.cn_premium_contrib_pct);
+    } else {
+      setTriCell(triXauEl, null);
+      setTriCell(triFxEl, null);
+      setTriCell(triPremEl, null);
+    }
+
+    const hp = sig.hourly_pulse;
+    if (hp && typeof hp === "object") {
+      const sessName = String(hp.session || "").split("(")[0] || "盘中";
+      const ret1h = toFiniteNum(hp.ret_1h_pct);
+      const timeShort = String(hp.latest_bar_bj || "--").replace(/^\d{4}-/, "");
+      if (hp.is_pulse_now) {
+        const dir = ret1h !== null && ret1h < 0 ? "急跌" : "急拉";
+        if (pulsePillEl) pulsePillEl.className = "risk-pulse-pill is-alert";
+        if (pulseTagEl) pulseTagEl.textContent = `${sessName}${dir}异动`;
+        pulseSubEl.textContent = ret1h !== null
+          ? `1 小时波动 ${ret1h >= 0 ? "+" : ""}${ret1h.toFixed(2)}%（${timeShort}），切勿冲动追单`
+          : `检测到盘中急剧异动（${timeShort}），切勿冲动追单`;
+      } else {
+        if (pulsePillEl) pulsePillEl.className = "risk-pulse-pill";
+        if (pulseTagEl) pulseTagEl.textContent = `${sessName}平稳`;
+        pulseSubEl.textContent = `最新小时监测 ${timeShort} · 未触发盘中急涨急跌`;
+      }
+    } else {
+      if (pulsePillEl) pulsePillEl.className = "risk-pulse-pill";
+      if (pulseTagEl) pulseTagEl.textContent = "无小时数据";
+      pulseSubEl.textContent = "暂无盘中小时级监测数据";
+    }
+  }
+
+  async function fetchJsonWithTimeout(url, timeoutMs = 8000) {
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      const resp = await fetch(url, {
+        cache: "no-store",
+        signal: controller ? controller.signal : undefined,
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      return await resp.json();
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async function loadRiskSignal() {
+    const seq = ++riskReqSeq;
+    const metaEl = document.getElementById("riskDiagMeta");
+    const refBtn = document.getElementById("riskRefreshBtn");
+    const refText = document.getElementById("riskRefreshText");
+    if (refBtn) refBtn.disabled = true;
+    if (refText) refText.textContent = "刷新中...";
+
+    try {
+      const remoteUrl = (await getSavedRiskUrl()).trim();
+      if (seq !== riskReqSeq) return;
+      let remoteErrReason = "";
+
+      if (remoteUrl) {
+        if (!isAllowedSignalUrl(remoteUrl)) {
+          remoteErrReason = "云端链接格式无效，已回退本地快照";
+        } else {
+          try {
+            const sep = remoteUrl.includes("?") ? "&" : "?";
+            const data = await fetchJsonWithTimeout(`${remoteUrl}${sep}_t=${Date.now()}`, 8000);
+            if (seq !== riskReqSeq) return;
+            if (isValidSignalPayload(data)) {
+              renderRiskSignal(data, "云端自动同步", "cloud");
+              return;
+            }
+            remoteErrReason = "云端内容为空或非信号格式（请填 Raw 直链）";
+          } catch (_) {
+            if (seq !== riskReqSeq) return;
+            remoteErrReason = "云端拉取失败或超时";
+          }
+        }
+      }
+
+      // 未配置远程 URL 或拉取失败时，回退读取插件内置快照
+      try {
+        const localUrl = (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.getURL)
+          ? chrome.runtime.getURL("latest_signal.json")
+          : "latest_signal.json";
+        const data = await fetchJsonWithTimeout(localUrl, 5000);
+        if (seq !== riskReqSeq) return;
+        if (isValidSignalPayload(data)) {
+          renderRiskSignal(data, remoteErrReason || "本地快照", remoteErrReason ? "warn" : "local");
+          return;
+        }
+      } catch (_) {}
+
+      if (seq === riskReqSeq && metaEl) metaEl.textContent = "暂未读取到有效诊断数据";
+    } finally {
+      if (seq === riskReqSeq) {
+        if (refBtn) refBtn.disabled = false;
+        if (refText) refText.textContent = "刷新";
+      }
+    }
+  }
+
+  function initRiskDiagCard() {
+    const cfgBtn = document.getElementById("riskConfigBtn");
+    const refBtn = document.getElementById("riskRefreshBtn");
+    const cfgBar = document.getElementById("riskConfigBar");
+    const urlInput = document.getElementById("riskUrlInput");
+    const errEl = document.getElementById("riskConfigError");
+    const saveBtn = document.getElementById("riskUrlSaveBtn");
+    const cancelBtn = document.getElementById("riskUrlCancelBtn");
+
+    const hideConfigError = () => {
+      if (errEl) {
+        errEl.textContent = "";
+        errEl.classList.add("hidden");
+      }
+    };
+
+    if (cfgBtn && cfgBar && urlInput) {
+      cfgBtn.addEventListener("click", async () => {
+        const isHidden = cfgBar.classList.contains("hidden");
+        hideConfigError();
+        if (isHidden) {
+          urlInput.value = await getSavedRiskUrl();
+          cfgBar.classList.remove("hidden");
+          urlInput.focus();
+        } else {
+          cfgBar.classList.add("hidden");
+        }
+      });
+    }
+
+    if (cancelBtn && cfgBar) {
+      cancelBtn.addEventListener("click", () => {
+        hideConfigError();
+        cfgBar.classList.add("hidden");
+      });
+    }
+
+    if (saveBtn && cfgBar && urlInput) {
+      const handleSave = async () => {
+        const trimmed = urlInput.value.trim();
+        if (trimmed && !isAllowedSignalUrl(trimmed)) {
+          if (errEl) {
+            errEl.textContent = "请输入以 https:// 开头的 Raw 直链";
+            errEl.classList.remove("hidden");
+          }
+          return;
+        }
+        hideConfigError();
+        await setSavedRiskUrl(trimmed);
+        cfgBar.classList.add("hidden");
+        loadRiskSignal();
+      };
+      saveBtn.addEventListener("click", handleSave);
+      urlInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") handleSave();
+        if (e.key === "Escape") {
+          hideConfigError();
+          cfgBar.classList.add("hidden");
+        }
+      });
+    }
+
+    if (refBtn) {
+      refBtn.addEventListener("click", () => loadRiskSignal());
+    }
+    loadRiskSignal();
+    // 每 15 分钟自动静默同步一次最新风控诊断
+    setInterval(() => loadRiskSignal(), 15 * 60 * 1000);
+  }
+
   // ========== 初始化 ==========
   applyTheme(state.themeMode);
   updateNotifyIcon();
   initFloatingBar();
   initMacroModal();
   initBackupButtons();
+  initRiskDiagCard();
   bindEvents();
   refreshAll(false);
   loadKline();
