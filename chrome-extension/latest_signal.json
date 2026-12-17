@@ -1,0 +1,99 @@
+{
+  "date": "2026-12-14",
+  "xau_usd": 3689.6,
+  "xau_percentile_all": 95.4,
+  "xau_percentile_5y": 75.8,
+  "au9999_cny": 797.51,
+  "xau_cny_g": 792.18,
+  "cn_premium_pct": 0.67,
+  "cn_premium_percentile": 60.7,
+  "cn_premium_regime": "正常/低溢价区间",
+  "cn_premium_anchors": [
+    {
+      "pct": 10,
+      "label": "很划算区",
+      "prem_pct": -1.03
+    },
+    {
+      "pct": 20,
+      "label": "划算边界",
+      "prem_pct": -0.44
+    },
+    {
+      "pct": 50,
+      "label": "历史中位",
+      "prem_pct": 0.42
+    },
+    {
+      "pct": 75,
+      "label": "略微偏高",
+      "prem_pct": 1.08
+    },
+    {
+      "pct": 90,
+      "label": "偏贵警戒线",
+      "prem_pct": 1.84
+    }
+  ],
+  "rate_gold_corr_120d": -0.07,
+  "pricing_regime": "弱相关/过渡态",
+  "gold_silver_ratio": 88.4,
+  "gsr_percentile": 93.5,
+  "xau_gdx_20d_divergence_pct": 1.96,
+  "xau_gdx_div_percentile": 60.1,
+  "garch_next_day_95_pct": 2.94,
+  "volatility_percentile": 91.5,
+  "suggested_buy_grid_cny": [
+    26.8,
+    40.2
+  ],
+  "crowding_score_0_to_3": 0,
+  "crowding_status": "🟢 绿灯（拥挤度可控）",
+  "cn_tri_attribution": {
+    "date": "2026-12-14",
+    "au9999_ret_pct": 0.95,
+    "xau_usd_contrib_pct": -1.45,
+    "usdcny_contrib_pct": 0.0,
+    "cn_premium_contrib_pct": 2.39
+  },
+  "oos_metrics": {
+    "r2_without_tip_pct": 25.0,
+    "r2_with_tip_pct": 26.7,
+    "garch_95_coverage_pct": 93.79,
+    "prem_high_indep_revert_pct": 88.5,
+    "neg_resid_5d_rebound_pct": 64.3
+  },
+  "hourly_pulse": {
+    "latest_bar_bj": "2026-12-15 14:21",
+    "session": "亚盘(06-15)",
+    "ret_1h_pct": -0.0,
+    "session_zscore": -0.01,
+    "is_pulse_now": false,
+    "session_stats": [
+      {
+        "session": "亚盘(06-15)",
+        "bars": 5126,
+        "avg_abs_ret_pct": 0.191,
+        "avg_amp_pct": 0.43,
+        "pulse_count": 168,
+        "pulse_rate_pct": 3.28
+      },
+      {
+        "session": "欧盘(15-20)",
+        "bars": 2948,
+        "avg_abs_ret_pct": 0.171,
+        "avg_amp_pct": 0.437,
+        "pulse_count": 81,
+        "pulse_rate_pct": 2.75
+      },
+      {
+        "session": "美盘(20-06)",
+        "bars": 5566,
+        "avg_abs_ret_pct": 0.213,
+        "avg_amp_pct": 0.542,
+        "pulse_count": 203,
+        "pulse_rate_pct": 3.65
+      }
+    ]
+  }
+}

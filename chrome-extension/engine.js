@@ -562,19 +562,39 @@ async function computePortfolio(activePrice) {
   };
 }
 
-// ========== 财经快讯 ==========
+// ========== 财经快讯 & 国际大事（双频道并行抓取） ==========
 async function fetchNews(force = false) {
   if (!force && _mem.newsData && Date.now() - _mem.newsTs < 60000) {
     return _mem.newsData;
   }
   try {
-    const url = "https://feed.mix.sina.com.cn/api/roll/get?pageid=153&lid=2516&k=&num=25&page=1";
-    const resp = await fetchWithTimeout(url, { cache: "no-store" }, 5000);
-    const json = await resp.json();
-    const list = json?.result?.data || [];
-    const items = list.map((it) => {
+    const urls = [
+      { url: "https://feed.mix.sina.com.cn/api/roll/get?pageid=153&lid=2516&k=&num=20&page=1", cat: "finance" },
+      { url: "https://feed.mix.sina.com.cn/api/roll/get?pageid=153&lid=2515&k=&num=15&page=1", cat: "world" },
+    ];
+    const settled = await Promise.allSettled(
+      urls.map((u) => fetchWithTimeout(u.url, { cache: "no-store" }, 5000).then((r) => r.json()))
+    );
+    const seen = new Set();
+    const rawList = [];
+    settled.forEach((res, idx) => {
+      if (res.status !== "fulfilled") return;
+      const arr = res.value?.result?.data || [];
+      const defaultCat = urls[idx].cat;
+      for (const it of arr) {
+        const title = (it.title || "").trim();
+        if (!title || seen.has(title)) continue;
+        seen.add(title);
+        rawList.push({ ...it, _defaultCat: defaultCat });
+      }
+    });
+    rawList.sort((a, b) => (Number(b.ctime) || 0) - (Number(a.ctime) || 0));
+
+    const items = rawList.slice(0, 35).map((it) => {
       const title = it.title || "";
-      const isWorld = /美联储|美债|中东|伊朗|以色列|俄乌|关税|特朗普|黄金|央行|非农|CPI/.test(title);
+      const isWorld =
+        it._defaultCat === "world" ||
+        /美联储|美债|中东|伊朗|以色列|俄乌|关税|特朗普|黄金|央行|非农|CPI|美国|欧洲|日本/.test(title);
       const isBull = /降息|避险|冲突|增持|新高|大涨|突破/.test(title);
       const isBear = /加息|大跌|跳水|回落|走强/.test(title);
       const d = new Date((Number(it.ctime) || Date.now() / 1000) * 1000);
@@ -583,18 +603,20 @@ async function fetchNews(force = false) {
         summary: (it.intro || "").slice(0, 120),
         url: it.url || it.wapurl || "",
         time: `${pad2(d.getHours())}:${pad2(d.getMinutes())}`,
+        ctime: Number(it.ctime) || Math.floor(Date.now() / 1000),
         category: isWorld ? "world" : "finance",
         source: it.media_name || "新浪财经",
         tag: isBull ? "利多信号" : isBear ? "压制信号" : isWorld ? "国际宏观" : "财经快讯",
         impact: isBull ? "bull" : isBear ? "bear" : "neutral",
       };
     });
-    const res = { updated_at: fmtBjDateTime(getBjNow()).slice(11), items };
+    const nowTime = fmtBjDateTime(getBjNow()).slice(11);
+    const res = { live: true, fetched_at: nowTime, updated_at: nowTime, items };
     _mem.newsData = res;
     _mem.newsTs = Date.now();
     return res;
   } catch (_) {
-    return _mem.newsData || { updated_at: "--", items: [] };
+    return _mem.newsData || { live: false, fetched_at: "--", updated_at: "--", items: [] };
   }
 }
 
@@ -626,11 +648,11 @@ function generateOfficialMacroEvents(nowBj) {
   const events = [];
   for (const [y, m, d] of OFFICIAL_FOMC_ET_DATES) {
     const dt = etToBjDate(y, m, d, 14, 0);
-    if (Math.abs(dt - nowBj) <= 65 * 86400000) {
+    if (Math.abs(dt - nowBj) <= 95 * 86400000) {
       events.push({ category: "fomc", title: EVENT_META.fomc.short_title, dt, impact: EVENT_META.fomc.impact, source: "official" });
     }
   }
-  for (const dm of [-1, 0, 1, 2]) {
+  for (const dm of [-1, 0, 1, 2, 3]) {
     const base = new Date(nowBj.getFullYear(), nowBj.getMonth() + dm, 1);
     const y = base.getFullYear();
     const m = base.getMonth() + 1;
@@ -657,26 +679,30 @@ function classifyMacroTitle(raw) {
 
 async function fetchMacroFeed(nowBj) {
   if (Date.now() - _mem.macroFeedTs < 6 * 3600 * 1000) return _mem.macroFeedEvents;
-  const results = [];
+  const tasks = [];
   for (let i = 0; i < 7; i++) {
     const d = new Date(nowBj.getFullYear(), nowBj.getMonth(), nowBj.getDate() + i);
     const url = `https://cdn-rili.jin10.com/web_data/${d.getFullYear()}/daily/${pad2(d.getMonth() + 1)}/${pad2(d.getDate())}/economics.json`;
-    try {
-      const resp = await fetchWithTimeout(url, { cache: "no-store" }, 2500);
-      if (!resp.ok) continue;
-      const arr = await resp.json();
-      if (!Array.isArray(arr)) continue;
-      for (const it of arr) {
-        const country = String(it.country || "");
-        if (country && !country.includes("美国")) continue;
-        const cat = classifyMacroTitle(`${country}${it.name || ""}`);
-        if (!cat || !it.pub_time) continue;
-        const parsed = new Date(it.pub_time);
-        if (Number.isNaN(parsed.getTime())) continue;
-        const bjDt = new Date(parsed.getTime() + parsed.getTimezoneOffset() * 60000 + 8 * 3600000);
-        results.push({ category: cat, title: EVENT_META[cat].short_title, dt: bjDt, impact: EVENT_META[cat].impact, source: "feed" });
-      }
-    } catch (_) {}
+    tasks.push(
+      fetchWithTimeout(url, { cache: "no-store" }, 2500)
+        .then((resp) => (resp.ok ? resp.json() : []))
+        .catch(() => [])
+    );
+  }
+  const settled = await Promise.allSettled(tasks);
+  const results = [];
+  for (const res of settled) {
+    const arr = res.status === "fulfilled" && Array.isArray(res.value) ? res.value : [];
+    for (const it of arr) {
+      const country = String(it.country || "");
+      if (country && !country.includes("美国")) continue;
+      const cat = classifyMacroTitle(`${country}${it.name || ""}`);
+      if (!cat || !it.pub_time) continue;
+      const parsed = new Date(it.pub_time);
+      if (Number.isNaN(parsed.getTime())) continue;
+      const bjDt = new Date(parsed.getTime() + parsed.getTimezoneOffset() * 60000 + 8 * 3600000);
+      results.push({ category: cat, title: EVENT_META[cat].short_title, dt: bjDt, impact: EVENT_META[cat].impact, source: "feed" });
+    }
   }
   _mem.macroFeedTs = Date.now();
   _mem.macroFeedEvents = results;
@@ -730,16 +756,23 @@ async function getMacroEventsPayload() {
 
   const cutoffPast = new Date(nowBj.getTime() - 3600000);
   const cutoff30d = new Date(nowBj.getTime() + 30 * 86400000);
+  const cutoff90d = new Date(nowBj.getTime() + 90 * 86400000);
   const upcoming = [];
 
   all.sort((a, b) => a.dt - b.dt);
   for (const ev of all) {
-    if (ev.dt < cutoffPast || ev.dt > cutoff30d) continue;
+    if (ev.dt < cutoffPast || ev.dt > cutoff90d) continue;
+    // 优先取 30 天内；若不足 3 件，自动向后顺延补足至至少 3 件固定大事件
+    if (ev.dt > cutoff30d && upcoming.length >= 3) break;
     const { text, isUrgent, diffSec } = formatMacroCountdown(ev.dt, nowBj);
     const wd = WEEKDAY_CN[ev.dt.getDay()];
     const hm = `${pad2(ev.dt.getHours())}:${pad2(ev.dt.getMinutes())}`;
     const md = `${pad2(ev.dt.getMonth() + 1)}-${pad2(ev.dt.getDate())}`;
     const shortDisplay = isUrgent ? `${ev.title} · ${text}` : `${ev.title} · ${wd} ${hm}（${text}）`;
+    const eventUrl =
+      ev.source === "custom"
+        ? `https://www.bing.com/search?q=${encodeURIComponent(ev.title + " 黄金 最新")}`
+        : "https://rili.jin10.com/";
     upcoming.push({
       id: ev.id || null,
       key: `${ev.category}_${ev.dt.getFullYear()}${pad2(ev.dt.getMonth() + 1)}${pad2(ev.dt.getDate())}_${hm}`,
@@ -755,8 +788,45 @@ async function getMacroEventsPayload() {
       short_display: shortDisplay,
       impact: ev.impact,
       source: ev.source,
+      url: eventUrl,
     });
   }
+
+  // 叠加高阈值突发重大快讯（仅限近 3 小时内直接冲击黄金/宏观的一级关键词，最多 2 条）
+  try {
+    const newsRes = await fetchNews(false);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const breakingRe = /美联储|鲍威尔|降息|加息|非农|CPI|关税|中东|伊朗|以色列|俄乌|央行.*购金|现货黄金|国际金价/;
+    const breakingItems = (newsRes.items || [])
+      .filter((it) => breakingRe.test(it.title || "") && (!it.ctime || nowSec - it.ctime <= 3 * 3600))
+      .slice(0, 2);
+    for (const it of breakingItems) {
+      const cleanTitle = String(it.title || "").replace(/【.*?】/g, "").trim();
+      const shortTitle = cleanTitle.length > 16 ? cleanTitle.slice(0, 16) + "…" : cleanTitle;
+      let newsUrl = String(it.url || "").trim();
+      if (newsUrl.startsWith("//")) newsUrl = "https:" + newsUrl;
+      if (!/^https?:\/\//i.test(newsUrl)) {
+        newsUrl = `https://www.bing.com/search?q=${encodeURIComponent(shortTitle + " 黄金")}`;
+      }
+      upcoming.push({
+        id: null,
+        key: `breaking_${it.time}_${shortTitle}`,
+        category: "breaking",
+        title: shortTitle,
+        event_time: `${nowBj.getFullYear()}-${pad2(nowBj.getMonth() + 1)}-${pad2(nowBj.getDate())} ${it.time || ""}`,
+        date_md: `${pad2(nowBj.getMonth() + 1)}-${pad2(nowBj.getDate())}`,
+        weekday: "今日",
+        time_hm: it.time || "",
+        countdown: "实时突发",
+        is_urgent: false,
+        diff_sec: 999999,
+        short_display: `突发 · ${shortTitle}`,
+        impact: `${it.tag || "重大快讯"}（${it.source || "新浪财经"}）：${cleanTitle}`,
+        source: "breaking",
+        url: newsUrl,
+      });
+    }
+  } catch (_) {}
 
   return {
     now: fmtBjDateTime(nowBj).slice(0, 16),
