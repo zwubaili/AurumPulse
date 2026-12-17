@@ -1296,6 +1296,7 @@
 
   // ========== 买金风控诊断卡（通俗大白话渲染 + 私有仓库 Gist 远程拉取） ==========
   const RISK_URL_STORAGE_KEY = "aurumpulse_risk_signal_url";
+  const DEFAULT_RISK_SIGNAL_URL = "https://gist.githubusercontent.com/zwubaili/72844bb1cf4ee423a7083642f2aa0c68/raw/latest_signal.json";
   let riskReqSeq = 0;
   let lastRiskSignal = null;
   let lastRiskSource = { label: "本地快照", tone: "local" };
@@ -1744,7 +1745,8 @@
     if (refText) refText.textContent = "刷新中...";
 
     try {
-      const remoteUrl = (await getSavedRiskUrl()).trim();
+      const savedUrl = (await getSavedRiskUrl()).trim();
+      const remoteUrl = savedUrl || DEFAULT_RISK_SIGNAL_URL;
       if (seq !== riskReqSeq) return;
       let remoteErrReason = "";
 
